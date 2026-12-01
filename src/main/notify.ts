@@ -1,6 +1,6 @@
 import { Notification } from "electron";
 
-import type { UsageSnapshot, UsageWindow } from "../shared/types";
+import type { ProviderId, ProviderState, UsageSnapshot, UsageWindow } from "../shared/types";
 import { isResetDue } from "./normalize";
 import type { Store } from "./store";
 
@@ -63,6 +63,7 @@ export function evaluateAlerts(
   previous: AlertState,
   snapshot: UsageSnapshot,
   now: number,
+  providerLabel: string = "Claude",
 ): { state: AlertState; alerts: Alert[] } {
   const state: AlertState = {
     session: { ...previous.session },
@@ -82,13 +83,13 @@ export function evaluateAlerts(
       slot.armedCritical = false;
       slot.armedHigh = false;
       alerts.push({
-        title: `Claude ${LABELS[kind]} window at ${Math.round(percent)}%`,
+        title: `${providerLabel} ${LABELS[kind]} window at ${Math.round(percent)}%`,
         body: `You are almost out; the next requests may be refused.${resetHint(win)}`,
       });
     } else if (percent >= HIGH && slot.armedHigh) {
       slot.armedHigh = false;
       alerts.push({
-        title: `Claude ${LABELS[kind]} window at ${Math.round(percent)}%`,
+        title: `${providerLabel} ${LABELS[kind]} window at ${Math.round(percent)}%`,
         body: `Usage is getting high.${resetHint(win)}`,
       });
     }
@@ -101,7 +102,7 @@ export function evaluateAlerts(
         state.sessionWasHigh = true;
       } else if (state.sessionWasHigh && percent < RECOVERED) {
         state.sessionWasHigh = false;
-        alerts.push({ title: "Claude session window has reset", body: "Your 5-hour quota is available again." });
+        alerts.push({ title: `${providerLabel} session window has reset`, body: "Your 5-hour quota is available again." });
       }
     }
   }
@@ -109,8 +110,31 @@ export function evaluateAlerts(
   return { state, alerts };
 }
 
+/** Per-provider alert state; keyed so one provider's crossing never suppresses another's. */
+export type AlertStateMap = Partial<Record<ProviderId, AlertState>>;
+
+/**
+ * Evaluate every provider independently and prune state for providers that disappeared. Each
+ * provider keeps its own armed thresholds and reset hysteresis.
+ */
+export function evaluateAlertsByProvider(
+  previous: AlertStateMap,
+  providers: readonly ProviderState[],
+  now: number,
+): { state: AlertStateMap; alerts: Alert[] } {
+  const state: AlertStateMap = {};
+  const alerts: Alert[] = [];
+  for (const provider of providers) {
+    if (provider.health === "disabled") continue;
+    const result = evaluateAlerts(previous[provider.id] ?? initialAlertState(), provider.snapshot, now, provider.label);
+    state[provider.id] = result.state;
+    alerts.push(...result.alerts);
+  }
+  return { state, alerts };
+}
+
 export class Notifier {
-  private state: AlertState = initialAlertState();
+  private state: AlertStateMap = {};
 
   constructor(
     private readonly store: Store,
@@ -118,11 +142,11 @@ export class Notifier {
   ) {}
 
   /**
-   * Feed every published snapshot through here. State advances even while notifications are
+   * Feed every published provider list through here. State advances even while notifications are
    * disabled, so switching them on does not immediately replay old crossings.
    */
-  update(snapshot: UsageSnapshot): void {
-    const { state, alerts } = evaluateAlerts(this.state, snapshot, Date.now());
+  update(providers: readonly ProviderState[]): void {
+    const { state, alerts } = evaluateAlertsByProvider(this.state, providers, Date.now());
     this.state = state;
     if (!this.store.get().notifications || !Notification.isSupported()) return;
     for (const alert of alerts) {

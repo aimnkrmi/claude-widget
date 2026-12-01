@@ -1,0 +1,6 @@
+{
+  "limit_id": "codex",
+  "primary": { "used_percent": 10.0, "window_minutes": 300, "resets_at": 1794663438 },
+  "secondary": { "used_percent": 53.0, "window_minutes": 10080, "resets_at": 1795061181 },
+  "plan_type": "plus"
+}

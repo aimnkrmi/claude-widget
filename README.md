@@ -3,10 +3,13 @@
 [![CI](https://github.com/aimnkrmi/claude-widget/actions/workflows/ci.yml/badge.svg)](https://github.com/aimnkrmi/claude-widget/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A small always-on-top Windows widget that shows your Claude subscription quota at a glance: the
-5-hour session window and the 7-day window, each with percent used and a live countdown to reset.
+A small always-on-top Windows widget that shows your AI subscription quota at a glance: the 5-hour
+session window and the weekly window for **Claude**, **Codex** and **Antigravity**, each with percent
+used and a live countdown to reset. The bar has one tab per detected provider; the detail panel shows
+all of them, including Antigravity's per-model pools.
 
-No more opening `claude.ai/settings/usage` to find out whether you have room for one more prompt.
+No more opening `claude.ai/settings/usage`, the Codex usage page and the Antigravity quota view to
+find out whether you have room for one more prompt.
 
 <p align="center">
   <img src="docs/bar.png" alt="The widget bar: 5-hour window at 42% resetting in 3h11m, 7-day window at 71% resetting in 2d4h" width="402"><br>
@@ -21,31 +24,36 @@ No more opening `claude.ai/settings/usage` to find out whether you have room for
 ## Quick start
 
 1. Install [Claude Code](https://docs.anthropic.com/en/docs/claude-code), run `claude` once and sign
-   in with your Claude subscription.
+   in with your Claude subscription. Codex and Antigravity are picked up automatically if installed.
 2. Download the installer or portable exe from the
    [latest release](https://github.com/aimnkrmi/claude-widget/releases/latest) and run it.
-3. The bar appears in the top-left corner. Drag it where you like, click it for details, and
-   right-click the tray icon for options.
+3. The bar appears in the top-left corner. Drag it where you like, click a tab to switch provider,
+   click the bar for details, and right-click the tray icon for options.
 
-> **Unofficial.** This project is not affiliated with, endorsed by, or supported by Anthropic.
-> "Claude" is a trademark of Anthropic. The widget reads the usage endpoint Claude Code itself uses,
-> which is undocumented and may change at any time.
+> **Unofficial.** This project is not affiliated with, endorsed by, or supported by Anthropic, OpenAI
+> or Google. "Claude", "Codex" and "Antigravity" are trademarks of their respective owners. The
+> widget reads local session data and the same usage endpoints the apps themselves use, which are
+> undocumented and may change at any time.
 
 ## Features
 
-- **Ambient bar** with both windows, colour-coded green / amber / red, and reset countdowns.
-- **Detail panel** (click the bar): exact reset times, plan, data source, and the per-model weekly
-  limit when your account has one.
-- **Notifications** when a window crosses 85% and 95%, and when a nearly-spent session window resets.
-- **Tray icon** that turns amber and red with usage, so you can hide the bar entirely.
+- **Provider tabs** in the ambient bar: Claude, Codex and Antigravity are auto-detected; the selected
+  provider's two windows are shown, and every tab's colour tracks that provider's worst window.
+- **Detail panel** (click the bar): one section per provider with exact reset times, plan, health,
+  data source, and Antigravity's Gemini / Claude+GPT pool detail.
+- **Notifications** when any provider's window crosses 85% and 95%, and when a nearly-spent session
+  window resets. Titles name the provider.
+- **Tray icon** that turns amber and red with the worst provider, so you can hide the bar entirely.
 - **Works offline gracefully**: backs off on rate limits, shows cached data as stale, and can fall
   back to numbers from the Claude Code statusline.
 - **Private**: no telemetry, no account other than your own, and tokens never reach the UI process.
+  Codex and Antigravity credentials are only ever read, never refreshed or rewritten.
 
 ## Install
 
 Requires Windows 10/11 and an active Claude subscription you have signed in to with
-[Claude Code](https://docs.anthropic.com/en/docs/claude-code) (run `claude` once and log in).
+[Claude Code](https://docs.anthropic.com/en/docs/claude-code) (run `claude` once and log in). Codex
+and Antigravity sections appear automatically when those apps are installed and signed in.
 
 Download from the [latest release](https://github.com/aimnkrmi/claude-widget/releases/latest):
 
@@ -139,12 +147,19 @@ src/main/
   credentials.ts  locate, read, and atomically rewrite ~/.claude/.credentials.json
   oauth.ts        token refresh, /api/oauth/usage, /api/oauth/profile
   claudecli.ts    run the local `claude` CLI (version probe, auth status)
-  normalize.ts    response shapes -> UsageSnapshot (the only place that knows field names)
-  poller.ts       scheduler, reset-aligned polls, 429 backoff, source precedence
+  normalize.ts    every upstream shape -> UsageSnapshot / pools (the only place that knows fields)
+  poller.ts       Claude scheduler, reset-aligned polls, 429 backoff, source precedence
+  providers/
+    hub.ts        registry, detection, active tab, one aggregate publish path
+    claude.ts     adapter over Poller (Claude engine is otherwise unchanged)
+    codex.ts      app-server JSON-RPC, session-log tail, read-only wham/usage
+    antigravity.ts hub-file discovery + loopback language-server quota RPC
+    shared.ts     empty state, tab order, active-provider fallback
+    discovery.ts  pure selection: live pid, JWT expiry, transcript rate-limit event
   statusline.ts   register/unregister statusLine; stdin capture mode
-  notify.ts       threshold and reset notifications
+  notify.ts       per-provider threshold and reset notifications
   update.ts       daily GitHub release check (notify only)
-  log.ts          size-capped diagnostic log with token masking
+  log.ts          size-capped diagnostic log with token/JWT masking
   window.ts       bar + panel windows, position persistence, click-through
   tray.ts         tray icon and menu
   ipc.ts          the entire renderer-facing API surface
@@ -153,9 +168,9 @@ src/renderer/     bar + panel + the critter + shared formatting, plain HTML/CSS/
 ```
 
 The renderer runs with `contextIsolation: true`, `nodeIntegration: false` and `sandbox: true`. All
-credential handling and all network I/O happens in the main process. **The OAuth access token and
-refresh token never cross the IPC boundary** - the renderer only ever receives a normalized
-`UsageSnapshot`.
+credential handling and all network I/O happens in the main process. **No access token, refresh
+token, JWT or Antigravity CSRF value ever crosses the IPC boundary** - the renderer only ever
+receives a normalized provider state.
 
 ### Data source
 
@@ -172,6 +187,36 @@ The response comes in two generations and `normalize.ts` handles both, because t
 
 `five_hour` / `kind: "session"` maps to the session window, `seven_day` / `kind: "weekly_all"` maps to
 the weekly window, and the first `weekly_scoped` entry is shown in the panel as the per-model limit.
+
+### Codex data source
+
+Codex is read locally, in this order:
+
+1. **Codex app-server** - a lazily spawned `codex app-server --stdio` child talks newline-delimited
+   JSON-RPC (`initialize`, then `account/rateLimits/read`). The child is reused between polls and
+   killed on quit; a crashed server is restarted once before falling back.
+2. **Session transcript** - the newest `~/.codex/sessions/**/*.jsonl` files are tail-scanned (last
+   2 MiB, five files) for the last `token_count` event, which records `used_percent`,
+   `window_minutes` and `resets_at`. This is only as fresh as your last Codex use.
+3. **`wham/usage`** - a single read-only `GET https://chatgpt.com/backend-api/wham/usage` using the
+   access token already stored in `~/.codex/auth.json`, and only while that token's JWT is unexpired.
+
+Windows are classified by duration (`300` minutes = session, `10080` = weekly), not by the
+primary/secondary role, so a Team plan with only a weekly window still renders correctly. The widget
+never refreshes or writes `auth.json`.
+
+### Antigravity data source
+
+Antigravity talks to the language server the IDE itself runs. The newest
+`~/.gemini/antigravity-ide/daemon/hub_*.json` (or the `antigravity`/`.antigravity` equivalents) is
+selected only when its `pid` is alive; the quota call goes to
+`POST 127.0.0.1:<port>/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary` with the
+`X-Codeium-Csrf-Token` header, HTTPS first with a `127.0.0.1`-only self-signed exception, then HTTP.
+
+The bar shows the worst 5-hour and worst weekly value across pools; the panel lists Gemini, Claude
+and GPT (`3p`), and Argon separately. If the IDE is closed the tab stays (it is installed) and shows
+"not running", keeping the last in-memory reading marked stale. Credential storage and VS Code secret
+storage are never read or written.
 
 ### Polling and failure behaviour
 
@@ -193,6 +238,10 @@ precedence ladder:
 | `401` | shows the sign-in-required state, keeps the cached snapshot |
 | network error | serves the cache and marks it stale |
 | `resets_at` in the past | rendered as a rolled-over (available) window, never negative |
+
+Each provider schedules independently from the same interval, is pulled forward to its own next
+window reset, and keeps its own backoff. A failure in Codex or Antigravity never stops Claude
+polling, and neither can displace the other's last good reading.
 
 ## The credential file, and why it is written
 
@@ -226,6 +275,9 @@ guarded in code and covered by tests, including five consecutive rotations.
 
 If the file is missing, corrupt, or lacks the scope, the widget shows a sign-in state and never
 writes anything.
+
+This contract applies to Claude only. `~/.codex/auth.json`, `~/.gemini/**` and Antigravity storage
+are never written, and no token refresh is performed for those providers.
 
 ## The statusline fallback (optional)
 
@@ -271,13 +323,17 @@ window may be independently absent, which is normal rather than an error.
 The widget talks to:
 
 - `api.anthropic.com` - `/api/oauth/usage` and `/api/oauth/profile`, for your own account only;
-- the Anthropic OAuth token endpoint, only when your access token needs rotating;
+- the Anthropic OAuth token endpoint, only when your Claude access token needs rotating;
+- `chatgpt.com/backend-api/wham/usage` - only when the stored Codex access token is still valid and
+  the local app-server and session log cannot answer. Local-only otherwise;
+- `127.0.0.1` - the running Antigravity language server, over loopback only;
 - `api.github.com` - once a day, to see whether a newer release of this widget exists. Turn this off
   in the panel. Nothing about you is sent beyond a normal HTTPS request.
 
 There is no telemetry. Anthropic's guidance restricts third parties from collecting Claude.ai
-credentials; this app never sends your credentials anywhere except Anthropic's own endpoints, and the
-single write it performs is the atomic token rotation described above, to a file you already own.
+credentials; this app never sends your credentials anywhere except the providers' own endpoints. The
+single write it performs is the atomic Claude token rotation described below, to a file you already
+own. Codex's `auth.json`, Google credentials and Antigravity storage are read-only for this widget.
 
 ## Troubleshooting
 
@@ -287,8 +343,18 @@ A token from `claude setup-token` will not work; sign in with Claude Code itself
 **"throttled".** The endpoint returned 429. The widget backs off automatically. A missing or wrong
 `User-Agent` also causes 429s; check that `claude --version` works in a terminal.
 
-**No data at all.** Press **Re-check sign-in**; the panel shows the exact error, which credential
-file was used, and which token host last worked.
+**No data at all.** Press **Re-check Claude sign-in**; the panel shows the exact error, which
+credential file was used, and which token host last worked.
+
+**Codex tab says "not detected".** Install Codex (the desktop app is fine - its bundled CLI is
+found under `%LOCALAPPDATA%\OpenAI\Codex\bin`) or set `CODEX_CLI_PATH`. The widget needs either that
+executable or `~/.codex/auth.json` to read quota.
+
+**Codex tab says "sign in".** The stored access token was rejected. Run Codex and sign in again; the
+widget deliberately does not refresh tokens for you.
+
+**Antigravity says "not running".** Open the Antigravity IDE. Quota is read from its local language
+server; there is no remote fallback while it is closed.
 
 **Something else.** Panel > **Open log folder** and look at `main.log` (tokens are masked). Attach
 the relevant lines when you [open an issue](https://github.com/aimnkrmi/claude-widget/issues).
@@ -331,7 +397,12 @@ extra-usage credit balance, multi-account switching, macOS/Linux.
 
 `/api/oauth/usage` is undocumented, so Anthropic could change or remove it. It is isolated entirely
 in `oauth.ts` and `normalize.ts` so that a break is a contained fix, and the statusline source is the
-documented fallback.
+documented fallback. Codex's app-server protocol and Antigravity's loopback RPC are likewise
+undocumented; each lives behind its own adapter in `src/main/providers/` so a break never affects the
+other providers.
+
+Out of scope: Antigravity quota while the IDE is closed (that would require decrypting VS Code secret
+storage), Codex token refresh, Codex per-model limits, and usage history.
 
 ## FAQ
 

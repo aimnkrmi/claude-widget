@@ -287,7 +287,6 @@ export class WindowManager {
     const cursor = screen.getCursorScreenPoint();
     this.dragging = true;
     this.dragOffset = { x: cursor.x - position.x, y: cursor.y - position.y };
-    this.hidePanel();
     this.armDragWatchdog();
   }
 
@@ -301,6 +300,8 @@ export class WindowManager {
     if (!this.dragging || this.dragOffset === null) return;
     const bar = this.getBar();
     if (bar === null) return;
+    const panel = this.getPanel();
+    if (panel !== null && panel.isVisible()) panel.hide();
     // Clamp with the fixed size and write it back on every move: reading `getBounds()` here would
     // feed any size drift straight back into the next move and let it compound.
     const clamped = clampToWorkArea(screenX - this.dragOffset.x, screenY - this.dragOffset.y, BAR_WIDTH, BAR_HEIGHT);

@@ -60,10 +60,54 @@
   align-items: center;
   gap: 6px;
   margin-top: 1px;
+  min-width: 0;
+}
+
+.provider-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ptab {
+  padding: 1px 6px;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--level) 45%, var(--bg-border));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--level);
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ptab.active {
+  border-color: var(--accent);
+  color: var(--fg);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.ptab:hover:not(.active) {
+  border-color: var(--fg-faint);
 }
 
 .age {
   font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+#source {
+  max-width: 70px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .spacer {

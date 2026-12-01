@@ -1,0 +1,33 @@
+{
+  "groups": [
+    {
+      "displayName": "Gemini Models",
+      "buckets": [
+        {
+          "bucketId": "gemini-5h",
+          "displayName": "Five Hour",
+          "remainingFraction": 0.9,
+          "resetTime": "2026-11-16T12:00:00.000Z"
+        },
+        {
+          "bucketId": "gemini-weekly",
+          "displayName": "Weekly",
+          "remainingFraction": 0.5,
+          "resetTime": "2026-11-20T00:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "displayName": "Claude and GPT models",
+      "buckets": [
+        { "bucketId": "3p-5h", "displayName": "Five Hour", "remainingFraction": 1 },
+        {
+          "bucketId": "3p-weekly",
+          "displayName": "Weekly",
+          "remainingFraction": 0.47,
+          "resetTime": "2026-11-20T00:00:00.000Z"
+        }
+      ]
+    }
+  ]
+}

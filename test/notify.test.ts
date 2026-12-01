@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { type AlertState, evaluateAlerts, initialAlertState } from "../src/main/notify";
-import type { UsageSnapshot, UsageWindow } from "../src/shared/types";
+import { type AlertState, evaluateAlerts, evaluateAlertsByProvider, initialAlertState } from "../src/main/notify";
+import { emptyProviderState } from "../src/main/providers/shared";
+import type { ProviderId, ProviderState, UsageSnapshot, UsageWindow } from "../src/shared/types";
 
 const NOW = 1_800_000_000_000;
 
@@ -82,5 +83,52 @@ describe("usage notifications", () => {
     const { alerts } = evaluateAlerts(initialAlertState(), snap(10, 90), NOW);
     assert.equal(alerts.length, 1);
     assert.match(alerts[0]?.title ?? "", /7-day/);
+  });
+});
+
+function providerState(id: ProviderId, label: string, session: number): ProviderState {
+  return {
+    ...emptyProviderState(id),
+    label,
+    health: "ok",
+    snapshot: snap(session),
+    planLabel: label,
+    sourceLabel: "test",
+  };
+}
+
+describe("per-provider notification state", () => {
+  it("keeps thresholds independent and names the provider", () => {
+    const claude = providerState("claude", "Claude", 50);
+    const codex = providerState("codex", "Codex", 50);
+    const first = evaluateAlertsByProvider({}, [claude, codex], NOW);
+    assert.equal(first.alerts.length, 0);
+
+    const codexHigh = evaluateAlertsByProvider(
+      first.state,
+      [providerState("claude", "Claude", 50), providerState("codex", "Codex", 86)],
+      NOW,
+    );
+    assert.equal(codexHigh.alerts.length, 1);
+    assert.match(codexHigh.alerts[0]?.title ?? "", /^Codex /);
+
+    // Claude crossing now must still fire even though Codex already used its 85% alert.
+    const claudeHigh = evaluateAlertsByProvider(
+      codexHigh.state,
+      [providerState("claude", "Claude", 87), providerState("codex", "Codex", 88)],
+      NOW,
+    );
+    assert.equal(claudeHigh.alerts.length, 1);
+    assert.match(claudeHigh.alerts[0]?.title ?? "", /^Claude /);
+  });
+
+  it("prunes state for providers that disappeared", () => {
+    const both = evaluateAlertsByProvider(
+      {},
+      [providerState("claude", "Claude", 10), providerState("codex", "Codex", 10)],
+      NOW,
+    );
+    const pruned = evaluateAlertsByProvider(both.state, [providerState("claude", "Claude", 10)], NOW);
+    assert.deepEqual(Object.keys(pruned.state), ["claude"]);
   });
 });

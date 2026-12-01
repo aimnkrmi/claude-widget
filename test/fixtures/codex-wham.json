@@ -1,0 +1,9 @@
+{
+  "rate_limit": {
+    "primary_window": { "used_percent": 10.0, "limit_window_seconds": 18000, "reset_at": 1794663438 },
+    "secondary_window": { "used_percent": 53.0, "limit_window_seconds": 604800, "reset_at": 1795061181 }
+  },
+  "plan_type": "plus",
+  "limit_reached": false,
+  "allowed": true
+}

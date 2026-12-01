@@ -28,6 +28,8 @@
     "src/main/normalize.ts",
     "src/main/statusline.ts",
     "src/main/store.ts",
+    "src/main/providers/shared.ts",
+    "src/main/providers/discovery.ts",
     "src/shared/**/*.ts"
   ]
 }

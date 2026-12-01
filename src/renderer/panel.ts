@@ -1,6 +1,7 @@
 /**
- * The detail panel: exact reset timestamps, account facts, the statusline consent flow, and the
- * controls that change widget behaviour. Everything here is a thin view over `widgetApi`.
+ * The detail panel: one section per provider (plan, health, both windows, Antigravity pools), the
+ * Claude statusline consent flow, and the controls that change widget behaviour. Everything here is
+ * a thin view over `widgetApi`.
  *
  * Loaded with a classic `<script src>` tag rather than as an ES module, because Chromium refuses
  * module scripts over `file://` without `--allow-file-access-from-files`. A classic script must
@@ -8,9 +9,8 @@
  * this file has no top-level import/export and wraps its body in an IIFE. That also keeps its
  * declarations out of the global scope, where they would collide with `bar.js`.
  *
- * The panel window is hidden, not destroyed, when closed. So the once-a-second tick only touches
- * time-dependent text, does nothing while hidden, and never calls into the main process; the
- * statusline status (which reads files in main) is fetched only on real state changes and on show.
+ * The panel window is hidden, not destroyed, when closed. Sections are built once and then updated,
+ * so the once-a-second tick only touches time-dependent text and never calls into the main process.
  */
 
 (() => {
@@ -22,7 +22,13 @@
     return found as T;
   };
 
-  interface WindowCard {
+  function query<T extends HTMLElement>(root: ParentNode, selector: string): T {
+    const found = root.querySelector(selector);
+    if (found === null) throw new Error(`panel: missing element ${selector}`);
+    return found as T;
+  }
+
+  interface WindowCardRefs {
     card: HTMLElement;
     pct: HTMLElement;
     fill: HTMLElement;
@@ -30,38 +36,26 @@
     countdown: HTMLElement;
   }
 
-  const card = (prefix: string): WindowCard => ({
-    card: el(`${prefix}-card`),
-    pct: el(`${prefix}-pct`),
-    fill: el(`${prefix}-fill`),
-    reset: el(`${prefix}-reset`),
-    countdown: el(`${prefix}-countdown`),
-  });
-
-  const cards = {
-    session: card("session"),
-    weekly: card("weekly"),
-    weeklyScoped: card("scoped"),
-  };
+  interface SectionRefs {
+    section: HTMLElement;
+    name: HTMLElement;
+    plan: HTMLElement;
+    status: HTMLElement;
+    hint: HTMLElement;
+    facts: HTMLElement;
+    account: HTMLElement;
+    source: HTMLElement;
+    updated: HTMLElement;
+    windows: { session: WindowCardRefs; weekly: WindowCardRefs; scoped: WindowCardRefs };
+    pools: HTMLElement;
+  }
 
   const nodes = {
-    plan: el("plan"),
-    notice: el("notice"),
-    noticeText: el("notice-text"),
+    providers: el("providers"),
+    activeProvider: el("active-provider"),
     update: el("update"),
     updateText: el("update-text"),
     updateOpen: el<HTMLButtonElement>("update-open"),
-    account: el("account"),
-    tier: el("tier"),
-    source: el("source"),
-    updated: el("updated"),
-    host: el("host"),
-    statuslineSummary: el("statusline-summary"),
-    statuslineCommand: el("statusline-command"),
-    statuslineToggle: el<HTMLButtonElement>("statusline-toggle"),
-    refresh: el<HTMLButtonElement>("refresh"),
-    recheck: el<HTMLButtonElement>("recheck"),
-    interval: el<HTMLSelectElement>("interval"),
     clickThrough: el<HTMLInputElement>("click-through"),
     autoLaunch: el<HTMLInputElement>("auto-launch"),
     showWidget: el<HTMLInputElement>("show-widget"),
@@ -75,9 +69,86 @@
     close: el<HTMLButtonElement>("close"),
   };
 
-  let latest: WidgetState | null = null;
+  const providerTemplate = el<HTMLTemplateElement>("provider-template");
+  const claudeExtrasTemplate = el<HTMLTemplateElement>("claude-extras-template");
 
+  let latest: WidgetState | null = null;
   let toastTimer: number | null = null;
+
+  let statusline: {
+    summary: HTMLElement;
+    command: HTMLElement;
+    toggle: HTMLButtonElement;
+    host: HTMLElement;
+  } | null = null;
+
+  let claudeControls: {
+    refresh: HTMLButtonElement;
+    recheck: HTMLButtonElement;
+    interval: HTMLSelectElement;
+  } | null = null;
+
+  const sections = new Map<ProviderId, SectionRefs>();
+
+  function cardFrom(root: ParentNode, kind: "session" | "weekly" | "scoped"): WindowCardRefs {
+    const card = query<HTMLElement>(root, `.window[data-window="${kind}"]`);
+    return {
+      card,
+      pct: query(card, ".pct"),
+      fill: query(card, ".bar-fill"),
+      reset: query(card, ".reset"),
+      countdown: query(card, ".countdown"),
+    };
+  }
+
+  function buildSection(id: ProviderId): void {
+    if (sections.has(id)) return;
+    const fragment = providerTemplate.content.cloneNode(true) as DocumentFragment;
+    const section = query<HTMLElement>(fragment, "section.provider");
+    section.dataset["provider"] = id;
+    const refs: SectionRefs = {
+      section,
+      name: query(section, ".pname"),
+      plan: query(section, ".plan"),
+      status: query(section, ".status-detail"),
+      hint: query(section, ".hint"),
+      facts: query(section, ".provider-facts"),
+      account: query(section, ".account"),
+      source: query(section, ".source"),
+      updated: query(section, ".updated"),
+      windows: {
+        session: cardFrom(section, "session"),
+        weekly: cardFrom(section, "weekly"),
+        scoped: cardFrom(section, "scoped"),
+      },
+      pools: query(section, ".pools"),
+    };
+    nodes.providers.appendChild(section);
+    sections.set(id, refs);
+
+    if (id === "claude") {
+      const extras = claudeExtrasTemplate.content.cloneNode(true) as DocumentFragment;
+      section.appendChild(extras);
+      statusline = {
+        summary: el("statusline-summary"),
+        command: el("statusline-command"),
+        toggle: el<HTMLButtonElement>("statusline-toggle"),
+        host: el("host"),
+      };
+      statusline.toggle.addEventListener("click", () => void onStatuslineToggle());
+
+      claudeControls = {
+        refresh: el<HTMLButtonElement>("refresh"),
+        recheck: el<HTMLButtonElement>("recheck"),
+        interval: el<HTMLSelectElement>("interval"),
+      };
+      claudeControls.refresh.addEventListener("click", () => void onRefresh());
+      claudeControls.recheck.addEventListener("click", () => void onRecheck());
+      claudeControls.interval.addEventListener("change", () => {
+        void window.widgetApi.setRefreshInterval(Number(claudeControls?.interval.value));
+      });
+    }
+  }
 
   function toast(message: string): void {
     nodes.toast.textContent = message;
@@ -88,90 +159,131 @@
     }, 6000);
   }
 
-  function paintCard(refs: WindowCard, win: UsageWindow | null, rateLimited: boolean, now: number): void {
+  function paintCard(refs: WindowCardRefs, win: UsageWindow | null, rateLimited: boolean, now: number): void {
     const percent = fmt.effectivePercent(win, now);
-    refs.card.className = `card level-${fmt.level(percent, rateLimited)}`;
+    refs.card.className = `card window level-${fmt.level(percent, rateLimited)}`;
     refs.fill.style.width = percent === null ? "0%" : `${percent}%`;
     refs.pct.textContent = percent === null ? "--" : `${Math.round(percent)}%`;
     refs.reset.textContent = fmt.stamp(win?.resetsAt ?? null);
     refs.countdown.textContent = fmt.countdown(win?.resetsAt ?? null, now, "long");
   }
 
+  function percentText(win: UsageWindow | null): string {
+    if (win === null || win.percentUsed === null) return "--";
+    return `${Math.round(win.percentUsed)}%`;
+  }
+
+  function renderPools(refs: SectionRefs, provider: ProviderState): void {
+    refs.pools.textContent = "";
+    refs.pools.hidden = provider.pools.length === 0;
+    for (const pool of provider.pools) {
+      const block = document.createElement("div");
+      block.className = "pool";
+      const label = document.createElement("span");
+      label.className = "pool-label";
+      label.textContent = pool.label;
+      const values = document.createElement("span");
+      values.className = "mono pool-values";
+      values.textContent = `5h ${percentText(pool.session)} / 7d ${percentText(pool.weekly)}`;
+      const resets = [pool.session?.resetsAt, pool.weekly?.resetsAt].filter((at): at is number => at != null);
+      values.title = resets.length === 0 ? "" : resets.map((at) => fmt.stamp(at)).join(" / ");
+      block.append(label, values);
+      refs.pools.appendChild(block);
+    }
+  }
+
+  function paintSection(provider: ProviderState, now: number): void {
+    buildSection(provider.id);
+    const refs = sections.get(provider.id);
+    if (refs === undefined) return;
+
+    refs.section.dataset["health"] = provider.health;
+    refs.name.textContent = provider.label;
+    refs.plan.textContent = provider.planLabel;
+
+    const disabled = provider.health === "disabled";
+    const hint = disabled ? (provider.statusDetail ?? `${provider.label} is not detected.`) : "";
+    refs.hint.hidden = hint === "";
+    if (hint !== "") refs.hint.textContent = hint;
+
+    const detail = disabled ? null : provider.statusDetail;
+    refs.status.hidden = detail === null || detail === "";
+    if (detail !== null && detail !== "") {
+      refs.status.textContent = detail;
+      refs.status.className = provider.health === "error" ? "faint small status-detail error" : "faint small status-detail warn";
+    }
+
+    refs.facts.hidden = disabled;
+    refs.windows.session.card.parentElement?.toggleAttribute("hidden", disabled);
+    refs.pools.hidden = disabled || provider.pools.length === 0;
+
+    if (disabled) return;
+
+    refs.account.textContent = provider.account ?? "unknown";
+    const flags = [provider.snapshot.stale ? "stale" : null, provider.snapshot.throttled ? "throttled" : null].filter(Boolean);
+    refs.source.textContent = flags.length === 0 ? provider.sourceLabel : `${provider.sourceLabel} - ${flags.join(", ")}`;
+    refs.updated.textContent = fmt.age(provider.snapshot.updatedAt, now, "long");
+
+    const snapshot = provider.snapshot;
+    paintCard(refs.windows.session, snapshot.session, snapshot.rateLimited, now);
+    paintCard(refs.windows.weekly, snapshot.weekly, snapshot.rateLimited, now);
+    refs.windows.scoped.card.hidden = snapshot.weeklyScoped === null;
+    if (snapshot.weeklyScoped !== null) paintCard(refs.windows.scoped, snapshot.weeklyScoped, snapshot.rateLimited, now);
+    renderPools(refs, provider);
+
+    if (provider.id === "claude" && statusline !== null) statusline.host.textContent = provider.tokenHost ?? "unknown";
+  }
+
   /** Everything that changes with the clock alone. Cheap, and no IPC. */
   function paintTime(state: WidgetState, now: number): void {
-    const snapshot = state.snapshot;
-    paintCard(cards.session, snapshot.session, snapshot.rateLimited, now);
-    paintCard(cards.weekly, snapshot.weekly, snapshot.rateLimited, now);
-    cards.weeklyScoped.card.hidden = snapshot.weeklyScoped === null;
-    if (snapshot.weeklyScoped !== null) paintCard(cards.weeklyScoped, snapshot.weeklyScoped, snapshot.rateLimited, now);
-    nodes.updated.textContent = fmt.age(snapshot.updatedAt, now, "long");
+    for (const provider of state.providers) {
+      const refs = sections.get(provider.id);
+      if (refs === undefined || provider.health === "disabled") continue;
+      const snapshot = provider.snapshot;
+      paintCard(refs.windows.session, snapshot.session, snapshot.rateLimited, now);
+      paintCard(refs.windows.weekly, snapshot.weekly, snapshot.rateLimited, now);
+      if (snapshot.weeklyScoped !== null) paintCard(refs.windows.scoped, snapshot.weeklyScoped, snapshot.rateLimited, now);
+      refs.updated.textContent = fmt.age(snapshot.updatedAt, now, "long");
+    }
   }
 
   function render(state: WidgetState): void {
     latest = state;
-    const snapshot = state.snapshot;
-    paintTime(state, Date.now());
-    nodes.plan.textContent = state.planLabel;
-    const blocking = state.auth.status !== "ok";
-    const notice = blocking ? state.auth.detail : snapshot.lastError;
-    nodes.notice.hidden = notice === null || notice === undefined || notice === "";
-    if (notice !== null && notice !== undefined && notice !== "") {
-      nodes.notice.className = blocking ? "card error" : "card";
-      nodes.noticeText.textContent = notice;
-    }
+    const now = Date.now();
+
+    for (const provider of state.providers) paintSection(provider, now);
+    const active = state.providers.find((provider) => provider.id === state.activeProviderId);
+    nodes.activeProvider.textContent = active?.label ?? "--";
+
     nodes.update.hidden = state.update === null;
-    if (state.update !== null) nodes.updateText.textContent = `Version ${state.update.version} is available (you have ${state.appVersion}).`;
-    nodes.account.textContent = state.plan.email ?? state.plan.organizationName ?? "unknown";
-    nodes.tier.textContent = tierLabel(state);
-    nodes.source.textContent = describeSource(snapshot);
-    nodes.host.textContent = state.auth.tokenHost ?? (state.auth.status === "ok" ? "not refreshed yet" : "unknown");
+    if (state.update !== null) {
+      nodes.updateText.textContent = `Version ${state.update.version} is available (you have ${state.appVersion}).`;
+    }
     nodes.clickThrough.checked = state.settings.clickThrough;
     nodes.autoLaunch.checked = state.settings.autoLaunch;
     nodes.showWidget.checked = state.settings.widgetVisible;
     nodes.notifications.checked = state.settings.notifications;
     nodes.checkUpdates.checked = state.settings.checkForUpdates;
-    paintInterval(state.settings.refreshIntervalMinutes);
-    nodes.footer.textContent = `v${state.appVersion} - unofficial. Reads and, only when the token rotates, rewrites your Claude Code login.`;
+    if (claudeControls !== null) paintInterval(state.settings.refreshIntervalMinutes);
+    nodes.footer.textContent = `v${state.appVersion} - unofficial. Reads Claude, Codex and Antigravity quota locally; only rewrites your Claude Code login when its token rotates.`;
     if (!document.hidden) void renderStatusline(state);
   }
 
   /** Select the current interval, adding it as an option if it was set by hand in settings.json. */
   function paintInterval(minutes: number): void {
+    if (claudeControls === null) return;
+    const select = claudeControls.interval;
     const value = String(minutes);
-    if (!Array.from(nodes.interval.options).some((option) => option.value === value)) {
+    if (!Array.from(select.options).some((option) => option.value === value)) {
       const option = new Option(`${minutes} min`, value);
-      const after = Array.from(nodes.interval.options).find((existing) => Number(existing.value) > minutes);
-      nodes.interval.add(option, after ?? null);
+      const after = Array.from(select.options).find((existing) => Number(existing.value) > minutes);
+      select.add(option, after ?? null);
     }
-    nodes.interval.value = value;
-  }
-
-  /**
-   * The tier id from the profile endpoint is an internal name (`default_claude_ai`), so map the
-   * common ones to something readable and fall back to the raw value only when unrecognised.
-   */
-  function tierLabel(state: WidgetState): string {
-    if (state.plan.hasClaudeMax === true) return "Max";
-    const tier = state.plan.tier;
-    if (tier === null) return state.plan.subscription ?? "unknown";
-    if (tier.startsWith("default_claude_ai")) return state.plan.subscription ?? "Claude";
-    return tier.replace(/^claude_?/i, "").replace(/_/g, " ");
-  }
-
-  function describeSource(snapshot: WidgetState["snapshot"]): string {
-    const base =
-      snapshot.source === "oauth"
-        ? "live OAuth API"
-        : snapshot.source === "oauth-cached"
-          ? "cached OAuth (last fetch failed)"
-          : snapshot.source === "statusline"
-            ? "Claude Code statusline"
-            : "none";
-    const flags = [snapshot.throttled ? "throttled" : null, snapshot.stale ? "stale" : null].filter(Boolean);
-    return flags.length === 0 ? base : `${base} - ${flags.join(", ")}`;
+    select.value = value;
   }
 
   async function renderStatusline(state: WidgetState): Promise<void> {
+    if (statusline === null) return;
     let status: StatuslineStatus;
     try {
       status = await window.widgetApi.getStatusline();
@@ -181,57 +293,35 @@
     if (latest !== state) return;
     const ours = status.command !== null && status.command.includes("statusline");
     if (status.registered) {
-      nodes.statuslineSummary.textContent =
+      statusline.summary.textContent =
         status.lastSnapshotAt === null
           ? "Registered. No snapshot captured yet - start a new Claude Code session."
           : `Registered. Last snapshot ${fmt.age(status.lastSnapshotAt, Date.now(), "long")}.`;
     } else if (status.command !== null && !ours) {
-      nodes.statuslineSummary.textContent = "Not registered. Claude Code currently uses a different statusline.";
+      statusline.summary.textContent = "Not registered. Claude Code currently uses a different statusline.";
     } else {
-      nodes.statuslineSummary.textContent =
+      statusline.summary.textContent =
         "Not registered. Registering lets the widget use Claude Code's own quota numbers as a fallback.";
     }
-    nodes.statuslineCommand.textContent =
+    statusline.command.textContent =
       status.command === null
         ? `No statusLine key in ${status.settingsPath}`
         : `settings.json: ${status.settingsPath}\ncurrent: ${status.command}`;
     // Overwriting someone else's statusline is destructive, so the button is never a one-click
     // change: the click handler routes it through an explicit confirmation instead.
-    nodes.statuslineToggle.textContent = status.registered
+    statusline.toggle.textContent = status.registered
       ? "Unregister"
       : status.command !== null && !ours
         ? "Replace statusline"
         : "Register";
-    nodes.statuslineToggle.dataset["conflict"] = !status.registered && status.command !== null && !ours ? "true" : "";
+    statusline.toggle.dataset["conflict"] = !status.registered && status.command !== null && !ours ? "true" : "";
   }
+
   /* ---------------------------------- interaction ---------------------------------------------- */
-  nodes.close.addEventListener("click", () => window.widgetApi.hidePanel());
-  nodes.refresh.addEventListener("click", async () => {
-    nodes.refresh.disabled = true;
-    try {
-      const state = await window.widgetApi.refresh();
-      render(state);
-      toast("Refresh requested. The usage endpoint allows one call per few minutes.");
-    } finally {
-      nodes.refresh.disabled = false;
-    }
-  });
-  nodes.recheck.addEventListener("click", async () => {
-    nodes.recheck.disabled = true;
-    try {
-      const result = await window.widgetApi.resetAuth();
-      render(result.state);
-      toast(
-        result.cliAvailable && result.cliOutput !== ""
-          ? `claude auth status: ${result.cliOutput.split(/\r?\n/)[0] ?? ""}`
-          : "Re-checked the stored login.",
-      );
-    } finally {
-      nodes.recheck.disabled = false;
-    }
-  });
-  nodes.statuslineToggle.addEventListener("click", async () => {
-    nodes.statuslineToggle.disabled = true;
+
+  async function onStatuslineToggle(): Promise<void> {
+    if (statusline === null) return;
+    statusline.toggle.disabled = true;
     try {
       if (latest?.settings.statuslineRegistered === true) {
         const result = await window.widgetApi.unregisterStatusline();
@@ -251,9 +341,40 @@
       render(result.state);
       toast(result.message);
     } finally {
-      nodes.statuslineToggle.disabled = false;
+      statusline.toggle.disabled = false;
     }
-  });
+  }
+
+  nodes.close.addEventListener("click", () => window.widgetApi.hidePanel());
+
+  async function onRefresh(): Promise<void> {
+    if (claudeControls === null) return;
+    claudeControls.refresh.disabled = true;
+    try {
+      const state = await window.widgetApi.refresh();
+      render(state);
+      toast("Refresh requested for every provider.");
+    } finally {
+      if (claudeControls !== null) claudeControls.refresh.disabled = false;
+    }
+  }
+
+  async function onRecheck(): Promise<void> {
+    if (claudeControls === null) return;
+    claudeControls.recheck.disabled = true;
+    try {
+      const result = await window.widgetApi.resetAuth();
+      render(result.state);
+      toast(
+        result.cliAvailable && result.cliOutput !== ""
+          ? `claude auth status: ${result.cliOutput.split(/\r?\n/)[0] ?? ""}`
+          : "Re-checked the stored Claude login.",
+      );
+    } finally {
+      if (claudeControls !== null) claudeControls.recheck.disabled = false;
+    }
+  }
+
   nodes.clickThrough.addEventListener("change", (event) => {
     void window.widgetApi.setClickThrough((event.target as HTMLInputElement).checked);
   });
@@ -268,9 +389,6 @@
   });
   nodes.checkUpdates.addEventListener("change", (event) => {
     void window.widgetApi.setCheckForUpdates((event.target as HTMLInputElement).checked);
-  });
-  nodes.interval.addEventListener("change", () => {
-    void window.widgetApi.setRefreshInterval(Number(nodes.interval.value));
   });
   nodes.updateOpen.addEventListener("click", () => window.widgetApi.openUpdatePage());
   nodes.openSettings.addEventListener("click", () => window.widgetApi.openSettingsFolder());

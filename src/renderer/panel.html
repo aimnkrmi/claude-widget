@@ -6,112 +6,24 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:"
     />
-    <title>Claude Usage Details</title>
+    <title>AI Usage Details</title>
     <link rel="stylesheet" href="shared.css" />
     <link rel="stylesheet" href="panel.css" />
   </head>
   <body>
     <main id="panel" class="surface">
       <header>
-        <h1>Claude Usage</h1>
-        <span class="pill accent" id="plan">--</span>
+        <h1>AI Usage</h1>
+        <span class="pill accent" id="active-provider">--</span>
         <button id="close" class="icon" title="Close">&times;</button>
       </header>
 
-      <section class="card" id="session-card">
-        <div class="card-head">
-          <span>Session window</span>
-          <span class="mono pct" id="session-pct">--</span>
-        </div>
-        <div class="bar-track"><div class="bar-fill" id="session-fill"></div></div>
-        <dl>
-          <dt>Resets</dt>
-          <dd class="mono" id="session-reset">--</dd>
-          <dt>Countdown</dt>
-          <dd class="mono" id="session-countdown">--</dd>
-        </dl>
-      </section>
-
-      <section class="card" id="weekly-card">
-        <div class="card-head">
-          <span>Weekly window</span>
-          <span class="mono pct" id="weekly-pct">--</span>
-        </div>
-        <div class="bar-track"><div class="bar-fill" id="weekly-fill"></div></div>
-        <dl>
-          <dt>Resets</dt>
-          <dd class="mono" id="weekly-reset">--</dd>
-          <dt>Countdown</dt>
-          <dd class="mono" id="weekly-countdown">--</dd>
-        </dl>
-      </section>
-
-      <section class="card" id="scoped-card" hidden>
-        <div class="card-head">
-          <span>Weekly, per model</span>
-          <span class="mono pct" id="scoped-pct">--</span>
-        </div>
-        <div class="bar-track"><div class="bar-fill" id="scoped-fill"></div></div>
-        <dl>
-          <dt>Resets</dt>
-          <dd class="mono" id="scoped-reset">--</dd>
-          <dt>Countdown</dt>
-          <dd class="mono" id="scoped-countdown">--</dd>
-        </dl>
-      </section>
+      <div id="providers"></div>
 
       <section class="card" id="update" hidden>
         <p class="small" id="update-text"></p>
         <div class="actions">
           <button id="update-open">View release</button>
-        </div>
-      </section>
-
-      <section class="card" id="notice" hidden>
-        <p id="notice-text"></p>
-      </section>
-
-      <section class="facts">
-        <dl>
-          <dt>Account</dt>
-          <dd id="account">--</dd>
-          <dt>Plan tier</dt>
-          <dd id="tier">--</dd>
-          <dt>Data source</dt>
-          <dd id="source">--</dd>
-          <dt>Last success</dt>
-          <dd id="updated">--</dd>
-          <dt>Token host</dt>
-          <dd id="host" class="mono">--</dd>
-        </dl>
-      </section>
-
-      <section class="card" id="statusline-card">
-        <div class="card-head"><span>Claude Code statusline</span></div>
-        <p class="faint small" id="statusline-summary">--</p>
-        <p class="faint tiny mono" id="statusline-command"></p>
-        <div class="actions">
-          <button id="statusline-toggle">--</button>
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-head">
-          <span>Refresh</span>
-          <label class="interval">
-            <span class="faint">every</span>
-            <select id="interval">
-              <option value="5">5 min</option>
-              <option value="10">10 min</option>
-              <option value="15">15 min</option>
-              <option value="30">30 min</option>
-              <option value="60">1 hour</option>
-            </select>
-          </label>
-        </div>
-        <div class="actions">
-          <button id="refresh">Refresh now</button>
-          <button id="recheck">Re-check sign-in</button>
         </div>
       </section>
 
@@ -130,7 +42,7 @@
         </label>
         <label class="toggle">
           <input type="checkbox" id="notifications" />
-          <span>Notify at 85% / 95% and when the session resets</span>
+          <span>Notify at 85% / 95% and when a session resets</span>
         </label>
         <label class="toggle">
           <input type="checkbox" id="check-updates" />
@@ -146,6 +58,102 @@
       <footer class="faint tiny" id="footer"></footer>
       <div class="toast" id="toast" hidden></div>
     </main>
+
+    <template id="provider-template">
+      <section class="card provider">
+        <div class="card-head">
+          <span class="pname"></span>
+          <span class="pill plan"></span>
+        </div>
+        <p class="faint small status-detail" hidden></p>
+        <p class="faint small hint" hidden></p>
+        <dl class="facts provider-facts">
+          <dt>Account</dt>
+          <dd class="account">--</dd>
+          <dt>Data source</dt>
+          <dd class="source">--</dd>
+          <dt>Last success</dt>
+          <dd class="updated mono">--</dd>
+        </dl>
+        <div class="provider-windows">
+          <section class="card window" data-window="session">
+            <div class="card-head">
+              <span>5-hour window</span>
+              <span class="mono pct">--</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill"></div></div>
+            <dl>
+              <dt>Resets</dt>
+              <dd class="mono reset">--</dd>
+              <dt>Countdown</dt>
+              <dd class="mono countdown">--</dd>
+            </dl>
+          </section>
+          <section class="card window" data-window="weekly">
+            <div class="card-head">
+              <span>Weekly window</span>
+              <span class="mono pct">--</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill"></div></div>
+            <dl>
+              <dt>Resets</dt>
+              <dd class="mono reset">--</dd>
+              <dt>Countdown</dt>
+              <dd class="mono countdown">--</dd>
+            </dl>
+          </section>
+          <section class="card window" data-window="scoped" hidden>
+            <div class="card-head">
+              <span>Weekly, per model</span>
+              <span class="mono pct">--</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill"></div></div>
+            <dl>
+              <dt>Resets</dt>
+              <dd class="mono reset">--</dd>
+              <dt>Countdown</dt>
+              <dd class="mono countdown">--</dd>
+            </dl>
+          </section>
+        </div>
+        <div class="pools" hidden></div>
+      </section>
+    </template>
+
+    <template id="claude-extras-template">
+      <section class="card">
+        <div class="card-head">
+          <span>Refresh</span>
+          <label class="interval">
+            <span class="faint">every</span>
+            <select id="interval">
+              <option value="5">5 min</option>
+              <option value="10">10 min</option>
+              <option value="15">15 min</option>
+              <option value="30">30 min</option>
+              <option value="60">1 hour</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions">
+          <button id="refresh">Refresh now</button>
+          <button id="recheck">Re-check Claude sign-in</button>
+        </div>
+      </section>
+      <section class="card statusline-card">
+        <div class="card-head"><span>Claude Code statusline</span></div>
+        <p class="faint small" id="statusline-summary">--</p>
+        <p class="faint tiny mono" id="statusline-command"></p>
+        <div class="actions">
+          <button id="statusline-toggle">--</button>
+        </div>
+      </section>
+      <dl class="facts token-host">
+        <dt>Token host</dt>
+        <dd id="host" class="mono">--</dd>
+      </dl>
+    </template>
+
     <script src="format.js"></script>
     <script src="panel.js"></script>
   </body>

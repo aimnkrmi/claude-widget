@@ -6,7 +6,7 @@ import { Logger, installCrashHandlers } from "./log";
 import { Notifier } from "./notify";
 import { detectClaudeCodeVersion } from "./oauth";
 import { applyLoginItem, userDataDir } from "./paths";
-import { Poller } from "./poller";
+import { ProviderHub } from "./providers/hub";
 import { Store } from "./store";
 import { captureStatusline, isStatuslineInvocation } from "./statusline";
 import { TrayIcon } from "./tray";
@@ -78,24 +78,6 @@ async function runWidgetMode(): Promise<void> {
     windows.togglePanel();
   });
 
-  let lastLoggedError: string | null = null;
-  const poller = new Poller(store, userData, {
-    onState: (snapshot) => {
-      if (snapshot.lastError !== lastLoggedError) {
-        lastLoggedError = snapshot.lastError;
-        if (snapshot.lastError !== null) logger.warn(`poll: ${snapshot.lastError}`);
-      }
-      tray.update(snapshot);
-      notifier.update(snapshot);
-      broadcast();
-    },
-    onAuth: (auth) => {
-      logger.info(`auth: ${auth.status}${auth.detail === null ? "" : ` - ${auth.detail}`}`);
-      broadcast();
-    },
-    onPlan: () => broadcast(),
-  });
-
   const updates = new UpdateChecker(store, app.getVersion(), () => {
     const found = updates.get();
     if (found !== null) logger.info(`update available: v${found.version}`);
@@ -103,12 +85,15 @@ async function runWidgetMode(): Promise<void> {
     broadcast();
   });
 
+  // Assigned once both the hub and the tray exist; the closures below only run after that.
+  let hub: ProviderHub;
+
   let quitting = false;
   const shutdown = (): void => {
     if (quitting) return;
     quitting = true;
     logger.info("quitting");
-    poller.stop();
+    hub.stop();
     updates.stop();
     tray.destroy();
     windows.destroy();
@@ -117,10 +102,10 @@ async function runWidgetMode(): Promise<void> {
   };
 
   const tray = new TrayIcon(store, windows, {
-    refreshNow: () => void poller.refreshNow(),
+    refreshNow: () => void hub.refreshNow(),
     setRefreshInterval: (minutes) => {
       store.update({ refreshIntervalMinutes: minutes });
-      poller.reschedule();
+      hub.reschedule();
       tray.sync();
       broadcast();
     },
@@ -129,9 +114,27 @@ async function runWidgetMode(): Promise<void> {
     openUpdate: () => openReleasePage(updates),
   });
 
+  const loggedErrors = new Map<string, string | null>();
+  hub = new ProviderHub(store, userData, {
+    onChange: () => {
+      const providers = hub.getProviders();
+      for (const provider of providers) {
+        const error = provider.snapshot.lastError;
+        if (error !== (loggedErrors.get(provider.id) ?? null)) {
+          loggedErrors.set(provider.id, error);
+          if (error !== null) logger.warn(`${provider.id}: ${error}`);
+        }
+      }
+      tray.update(providers);
+      notifier.update(providers);
+      broadcast();
+    },
+    log: (message) => logger.info(message),
+  });
+
   broadcast = registerIpc({
     store,
-    poller,
+    hub,
     windows,
     tray,
     userData,
@@ -142,15 +145,15 @@ async function runWidgetMode(): Promise<void> {
 
   app.on("second-instance", () => windows.setWidgetVisible(true));
   app.on("before-quit", () => {
-    poller.stop();
+    hub.stop();
     store.dispose();
   });
   // Tray app: closing a window must not quit.
   app.on("window-all-closed", () => undefined);
 
   // After sleep the data can be hours old; after a display change the bar can be off-screen.
-  powerMonitor.on("resume", () => poller.wake());
-  powerMonitor.on("unlock-screen", () => poller.wake());
+  powerMonitor.on("resume", () => hub.wake());
+  powerMonitor.on("unlock-screen", () => hub.wake());
   screen.on("display-removed", () => windows.reclamp());
   screen.on("display-metrics-changed", () => windows.reclamp());
 
@@ -163,12 +166,12 @@ async function runWidgetMode(): Promise<void> {
   // 429 and a 15-minute backoff. Probe the version first (bounded, never throws), then poll.
   const version = await detectClaudeCodeVersion();
   logger.info(`user agent: ${version}`);
-  poller.start();
+  hub.start();
 
   // Handoff from the capture process. A separate short-lived process cannot use Electron's
   // single-instance IPC, so the widget watches the snapshot file instead. It is a few hundred
   // bytes and this is the only way to see a statusline update without waiting out the poll timer.
-  const handoff = setInterval(() => poller.ingestStatusline(), STATUSLINE_POLL_MS);
+  const handoff = setInterval(() => hub.ingestStatusline(), STATUSLINE_POLL_MS);
   handoff.unref?.();
 }
 

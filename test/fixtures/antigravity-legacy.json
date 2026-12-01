@@ -1,0 +1,6 @@
+{
+  "buckets": [
+    { "bucketId": "five-hour", "displayName": "Five Hour", "remainingFraction": 0.8 },
+    { "bucketId": "weekly", "displayName": "Weekly", "remainingFraction": 0.4 }
+  ]
+}

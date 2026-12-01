@@ -16,6 +16,7 @@ const CHANNELS = {
   stateChanged: "widget:state-changed",
   refresh: "widget:refresh",
   resetAuth: "widget:reset-auth",
+  setActiveProvider: "widget:set-active-provider",
   dragStart: "widget:drag-start",
   dragMove: "widget:drag-move",
   dragEnd: "widget:drag-end",
@@ -53,6 +54,7 @@ contextBridge.exposeInMainWorld("widgetApi", {
 
   refresh: () => ipcRenderer.invoke(CHANNELS.refresh),
   resetAuth: () => ipcRenderer.invoke(CHANNELS.resetAuth),
+  setActiveProvider: (id: string) => ipcRenderer.invoke(CHANNELS.setActiveProvider, id),
 
   dragStart: () => ipcRenderer.invoke(CHANNELS.dragStart),
   dragMove: (x: number, y: number) => ipcRenderer.invoke(CHANNELS.dragMove, { x, y }),

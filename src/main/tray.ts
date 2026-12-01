@@ -1,7 +1,7 @@
 import { Menu, Tray as ElectronTray, nativeImage } from "electron";
 
 import { applyLoginItem, assetPath } from "./paths";
-import type { UpdateInfo, UsageSnapshot } from "../shared/types";
+import type { ProviderState, UpdateInfo } from "../shared/types";
 import { trafficLevel } from "./normalize";
 import { REFRESH_INTERVAL_CHOICES, type Store } from "./store";
 import type { WindowManager } from "./window";
@@ -73,12 +73,19 @@ export class TrayIcon {
     return image;
   }
 
-  /** Swap the icon to match the worst of the two windows. Cheap no-op when unchanged. */
-  update(snapshot: UsageSnapshot): void {
+  /** Swap the icon to match the worst window across every provider. Cheap no-op when unchanged. */
+  update(providers: readonly ProviderState[]): void {
     if (this.tray === null) return;
-    const levels = [trafficLevel(snapshot.session, snapshot.rateLimited), trafficLevel(snapshot.weekly, snapshot.rateLimited)];
+    const levels = providers.flatMap((provider) => {
+      if (provider.health === "disabled") return [];
+      if (provider.snapshot.session === null && provider.snapshot.weekly === null) return [];
+      return [
+        trafficLevel(provider.snapshot.session, provider.snapshot.rateLimited),
+        trafficLevel(provider.snapshot.weekly, provider.snapshot.rateLimited),
+      ];
+    });
     const variant: IconVariant =
-      snapshot.source === "unknown"
+      levels.length === 0
         ? "muted"
         : levels.includes("alert")
           ? "alert"
@@ -89,18 +96,22 @@ export class TrayIcon {
       this.lastVariant = variant;
       this.tray.setImage(this.loadImage(variant));
     }
-    this.tray.setToolTip(this.tooltip(snapshot));
+    this.tray.setToolTip(this.tooltip(providers));
     this.rebuild();
   }
 
-  private tooltip(snapshot: UsageSnapshot): string {
+  private tooltip(providers: readonly ProviderState[]): string {
     const parts: string[] = ["Claude Usage Widget"];
-    if (snapshot.session?.percentUsed != null) parts.push(`5h: ${Math.round(snapshot.session.percentUsed)}%`);
-    if (snapshot.weekly?.percentUsed != null) parts.push(`7d: ${Math.round(snapshot.weekly.percentUsed)}%`);
-    if (snapshot.source === "unknown") parts.push("no data");
-    else if (snapshot.throttled) parts.push("throttled");
-    else if (snapshot.stale) parts.push("stale");
-    return parts.join(" - ");
+    for (const provider of providers) {
+      if (provider.health === "disabled") continue;
+      const { session, weekly } = provider.snapshot;
+      if (session?.percentUsed == null && weekly?.percentUsed == null) continue;
+      const five = session?.percentUsed == null ? "--" : String(Math.round(session.percentUsed));
+      const seven = weekly?.percentUsed == null ? "--" : String(Math.round(weekly.percentUsed));
+      parts.push(`${provider.label} 5h ${five} / 7d ${seven}`);
+    }
+    if (parts.length === 1) parts.push("no data");
+    return parts.join(" | ");
   }
 
   private rebuild(): void {

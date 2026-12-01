@@ -10,7 +10,22 @@
 
 export type WindowKind = "session" | "weekly";
 
-export type UsageSource = "oauth" | "oauth-cached" | "statusline" | "unknown";
+export type UsageSource = "oauth" | "oauth-cached" | "statusline" | "local" | "unknown";
+
+export type ProviderId = "claude" | "codex" | "antigravity";
+
+/** Why a provider currently cannot show numbers. `disabled` means it was not detected at all. */
+export type ProviderHealth = "ok" | "signed-out" | "not-running" | "error" | "disabled";
+
+/** One account pool reported by a provider that splits quota by model family. */
+export interface ProviderPool {
+  /** `gemini`, `3p`, `argon`, or `main` for sources that do not split. */
+  id: string;
+  /** Human-readable pool name, e.g. "Gemini Models". */
+  label: string;
+  session: UsageWindow | null;
+  weekly: UsageWindow | null;
+}
 
 export type Severity = "normal" | "warning" | "rate_limited" | "rejected";
 
@@ -98,15 +113,31 @@ export interface UpdateInfo {
 }
 
 export interface WidgetState {
-  snapshot: UsageSnapshot;
+  /** Every known provider, including undetected ones (`health: "disabled"`) for setup hints. */
+  providers: ProviderState[];
+  activeProviderId: ProviderId;
   /** Set when a newer release exists and update checks are on. */
   update: UpdateInfo | null;
-  plan: PlanInfo;
-  /** Short display label for the plan badge, resolved in main so both renderers agree. */
-  planLabel: string;
-  auth: AuthState;
   settings: PublicSettings;
   appVersion: string;
+}
+
+export interface ProviderState {
+  id: ProviderId;
+  label: string;
+  health: ProviderHealth;
+  /** Human-readable reason or hint; never contains a token or raw payload. */
+  statusDetail: string | null;
+  /** Two windows used by the bar: worst 5h and worst weekly for Antigravity. */
+  snapshot: UsageSnapshot;
+  /** Antigravity pool detail; empty for Claude and Codex. */
+  pools: ProviderPool[];
+  planLabel: string;
+  account: string | null;
+  /** Where the numbers came from, e.g. "Codex session log". */
+  sourceLabel: string;
+  /** Claude only: the OAuth token host that last worked. */
+  tokenHost: string | null;
 }
 
 export interface StatuslineWriteResult {

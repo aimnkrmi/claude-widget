@@ -1,4 +1,7 @@
 type WidgetState = import("../shared/types").WidgetState;
+type ProviderId = import("../shared/types").ProviderId;
+type ProviderState = import("../shared/types").ProviderState;
+type ProviderPool = import("../shared/types").ProviderPool;
 type UsageWindow = import("../shared/types").UsageWindow;
 type StatuslineStatus = import("../shared/types").StatuslineStatus;
 
@@ -15,6 +18,7 @@ interface WidgetApi {
 
   refresh: () => Promise<WidgetState>;
   resetAuth: () => Promise<{ state: WidgetState; cliOutput: string; cliAvailable: boolean }>;
+  setActiveProvider: (id: ProviderId) => Promise<WidgetState>;
 
   dragStart: () => void;
   dragMove: (x: number, y: number) => void;

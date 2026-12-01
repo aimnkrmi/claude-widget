@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { PlanInfo, PublicSettings } from "../shared/types";
+import type { PlanInfo, ProviderId, PublicSettings } from "../shared/types";
 
 export const CONFIG_VERSION = 1;
 
@@ -23,6 +23,8 @@ export interface Config {
   checkForUpdates: boolean;
   /** OAuth token host that last worked, tried first on the next refresh. */
   tokenHost: string | null;
+  /** Provider whose tab is selected in the bar. */
+  activeProvider: ProviderId;
   statusline: {
     registered: boolean;
     /**
@@ -47,6 +49,7 @@ export const DEFAULT_CONFIG: Config = {
   notifications: true,
   checkForUpdates: true,
   tokenHost: null,
+  activeProvider: "claude",
   statusline: {
     registered: false,
     /**
@@ -79,6 +82,12 @@ function asBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
+const PROVIDER_IDS: ReadonlySet<string> = new Set(["claude", "codex", "antigravity"]);
+
+function asProviderId(value: unknown): ProviderId {
+  return typeof value === "string" && PROVIDER_IDS.has(value) ? (value as ProviderId) : DEFAULT_CONFIG.activeProvider;
+}
+
 /** Merge an arbitrary parsed object onto the defaults, dropping anything of the wrong type. */
 export function reconcileConfig(raw: unknown): Config {
   if (!isRecord(raw)) return { ...DEFAULT_CONFIG };
@@ -101,6 +110,7 @@ export function reconcileConfig(raw: unknown): Config {
     notifications: asBoolean(raw["notifications"], DEFAULT_CONFIG.notifications),
     checkForUpdates: asBoolean(raw["checkForUpdates"], DEFAULT_CONFIG.checkForUpdates),
     tokenHost: asStringOrNull(raw["tokenHost"]),
+    activeProvider: asProviderId(raw["activeProvider"]),
     statusline: {
       registered: asBoolean(rawStatusline["registered"], false),
       // `undefined` and `null` are meaningfully different here: `null` means "the key was absent",

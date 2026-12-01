@@ -1,5 +1,6 @@
 /**
- * The ambient bar: two windows' worth of quota, a plan badge, and a freshness hint.
+ * The ambient bar: two windows' worth of quota for the selected provider, provider tabs, and a
+ * freshness hint.
  *
  * Loaded with a classic `<script src>` tag rather than as an ES module, because Chromium refuses
  * module scripts over `file://` without `--allow-file-access-from-files`. A classic script must
@@ -45,7 +46,7 @@
 
   const bar = required("bar");
   const critterCanvas = document.getElementById("critter") as HTMLCanvasElement | null;
-  const planBadge = required("plan");
+  const providerTabs = required("provider-tabs");
   const ageLabel = required("age");
   const throttleBadge = required("throttle");
   const sourceBadge = required("source");
@@ -55,6 +56,12 @@
 
   let latest: WidgetState | null = null;
 
+  /** The active provider, or the first detected one if the selection is missing. */
+  function activeProvider(state: WidgetState): ProviderState | null {
+    const enabled = state.providers.filter((provider) => provider.health !== "disabled");
+    return enabled.find((provider) => provider.id === state.activeProviderId) ?? enabled[0] ?? null;
+  }
+
   /**
    * Pick the critter's mood from the same percentages the bars show.
    *
@@ -63,13 +70,13 @@
    * is the "almost out" band: high enough that the next request may well be refused, low enough
    * that the account is not actually throttled yet.
    */
-  function moodFor(state: WidgetState, now: number): CritterMood {
-    if (state.snapshot.source === "unknown") return "sleep";
-    if (state.snapshot.rateLimited) return "spent";
+  function moodFor(provider: ProviderState, now: number): CritterMood {
+    if (provider.snapshot.source === "unknown" || provider.health === "not-running") return "sleep";
+    if (provider.snapshot.rateLimited) return "spent";
 
     const percents = [
-      fmt.effectivePercent(state.snapshot.session, now),
-      fmt.effectivePercent(state.snapshot.weekly, now),
+      fmt.effectivePercent(provider.snapshot.session, now),
+      fmt.effectivePercent(provider.snapshot.weekly, now),
     ].filter((p): p is number => p !== null);
     if (percents.length === 0) return "sleep";
 
@@ -81,11 +88,12 @@
   }
 
   /** Bars, percentages, countdowns and mood. Re-run every tick so a reset shows up on time. */
-  function paintWindows(state: WidgetState, now: number): void {
-    const snapshot = state.snapshot;
+  function paintWindows(provider: ProviderState, now: number): void {
+    const snapshot = provider.snapshot;
+    const blank = provider.health === "not-running";
     for (const kind of ["session", "weekly"] as const) {
       const refs = rows[kind];
-      const win = snapshot[kind];
+      const win = blank ? null : snapshot[kind];
       const percent = fmt.effectivePercent(win, now);
       refs.row.className = `row level-${fmt.level(percent, snapshot.rateLimited)}`;
 
@@ -100,29 +108,90 @@
       }
       refs.reset.textContent = fmt.countdown(win?.resetsAt ?? null, now);
     }
-    ageLabel.textContent = snapshot.source === "unknown" ? "no data" : fmt.age(snapshot.updatedAt, now);
-    critter?.setMood(moodFor(state, now));
+  }
+
+  /** A tab's colour: the provider's worst window, muted when it cannot report, amber on errors. */
+  function tabLevel(provider: ProviderState, now: number): TrafficLevel {
+    if (provider.health === "not-running") return "unknown";
+    const percents = [
+      fmt.effectivePercent(provider.snapshot.session, now),
+      fmt.effectivePercent(provider.snapshot.weekly, now),
+    ].filter((p): p is number => p !== null);
+    if (percents.length === 0) return "unknown";
+    const level = fmt.level(Math.max(...percents), provider.snapshot.rateLimited);
+    if (provider.health === "signed-out" || provider.health === "error") return level === "ok" ? "warn" : level;
+    return level;
+  }
+
+  function renderTabs(state: WidgetState, now: number): void {
+    providerTabs.textContent = "";
+    for (const provider of state.providers) {
+      if (provider.health === "disabled") continue;
+      const tab = document.createElement("button");
+      tab.className = `ptab level-${tabLevel(provider, now)}${provider.id === state.activeProviderId ? " active" : ""}`;
+      tab.textContent = provider.label;
+      tab.dataset["provider"] = provider.id;
+      tab.title =
+        provider.statusDetail ?? `${provider.label} ${provider.planLabel}`;
+      tab.addEventListener("mousedown", (event: MouseEvent) => event.stopPropagation());
+      tab.addEventListener("dblclick", (event: MouseEvent) => event.stopPropagation());
+      tab.addEventListener("click", (event: MouseEvent) => {
+        event.stopPropagation();
+        void window.widgetApi.setActiveProvider(provider.id);
+      });
+      providerTabs.appendChild(tab);
+    }
   }
 
   function render(state: WidgetState): void {
     latest = state;
     const now = Date.now();
-    const snapshot = state.snapshot;
-    paintWindows(state, now);
+    const provider = activeProvider(state);
+    if (provider === null) return;
 
-    planBadge.textContent = state.planLabel;
-    ageLabel.title = snapshot.lastError ?? "";
+    paintWindows(provider, now);
+    renderTabs(state, now);
+    ageLabel.textContent = provider.snapshot.source === "unknown" ? "no data" : fmt.age(provider.snapshot.updatedAt, now);
+    ageLabel.title = provider.snapshot.lastError ?? "";
 
-    throttleBadge.hidden = !snapshot.throttled;
-    sourceBadge.hidden = snapshot.source === "oauth" || snapshot.source === "unknown";
-    if (!sourceBadge.hidden) sourceBadge.textContent = snapshot.stale ? "stale" : snapshot.source;
-    sourceBadge.className = snapshot.stale ? "pill warn" : "pill";
+    throttleBadge.hidden = !provider.snapshot.throttled;
+    const showSource =
+      provider.snapshot.source !== "unknown" && (provider.snapshot.stale || provider.snapshot.source !== "oauth");
+    sourceBadge.hidden = !showSource;
+    if (showSource) {
+      sourceBadge.textContent = provider.snapshot.stale ? "stale" : shortSource(provider.sourceLabel);
+      sourceBadge.title = provider.sourceLabel;
+    }
+    sourceBadge.className = provider.snapshot.stale ? "pill warn" : "pill";
+    // The bar is narrow: when a status pill is present the age yields its space.
+    ageLabel.hidden = provider.snapshot.throttled || showSource;
+    critter?.setMood(moodFor(provider, now));
+  }
+
+  /** Long local-source labels, shortened for the narrow footer badge. */
+  function shortSource(label: string): string {
+    const lower = label.toLowerCase();
+    if (lower.includes("app-server")) return "app-server";
+    if (lower.includes("session log")) return "session";
+    if (lower.includes("usage api")) return lower.includes("cached") ? "cached" : "API";
+    if (lower.includes("statusline")) return "statusline";
+    if (lower.includes("local server")) return "local";
+    return label;
   }
 
   /** Local tick: no IPC, just time-dependent text and the rolled-over state. */
   function tick(): void {
     if (latest === null || document.hidden) return;
-    paintWindows(latest, Date.now());
+    const provider = activeProvider(latest);
+    if (provider === null) return;
+    const now = Date.now();
+    paintWindows(provider, now);
+    for (const tab of Array.from(providerTabs.querySelectorAll<HTMLElement>(".ptab"))) {
+      const id = tab.dataset["provider"];
+      const match = latest.providers.find((candidate) => candidate.id === id);
+      if (match !== undefined) tab.className = `ptab level-${tabLevel(match, now)}${match.id === latest.activeProviderId ? " active" : ""}`;
+    }
+    ageLabel.textContent = provider.snapshot.source === "unknown" ? "no data" : fmt.age(provider.snapshot.updatedAt, now);
   }
 
   /* ---------------------------------- interaction -------------------------------------------- */
@@ -149,6 +218,8 @@
 
   bar.addEventListener("mousedown", (event: MouseEvent) => {
     if (event.button !== 0) return;
+    // The tab strip is a control surface, not a handle: pressing a tab must never start a drag.
+    if (event.target instanceof Element && event.target.closest(".provider-tabs") !== null) return;
     pressOrigin = { x: event.screenX, y: event.screenY };
     didDrag = false;
     bar.classList.add("dragging");

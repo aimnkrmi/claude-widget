@@ -1,7 +1,7 @@
 import { app, ipcMain, shell } from "electron";
 
-import type { AuthState, PlanInfo, StatuslineStatus, WidgetState } from "../shared/types";
-import type { Poller } from "./poller";
+import type { ProviderId, StatuslineStatus, WidgetState } from "../shared/types";
+import type { ProviderHub } from "./providers/hub";
 import { buildStatuslineCommand, claudeAuthStatus, registerStatusline, statuslineStatus, unregisterStatusline } from "./statusline";
 import { applyLoginItem, claudeSettingsPath, selfLaunchArgs } from "./paths";
 import type { Store } from "./store";
@@ -23,6 +23,7 @@ export const CHANNELS = {
   planChanged: "widget:plan-changed",
   refresh: "widget:refresh",
   resetAuth: "widget:reset-auth",
+  setActiveProvider: "widget:set-active-provider",
   dragStart: "widget:drag-start",
   dragMove: "widget:drag-move",
   dragEnd: "widget:drag-end",
@@ -45,7 +46,7 @@ export const CHANNELS = {
 
 export interface IpcDeps {
   store: Store;
-  poller: Poller;
+  hub: ProviderHub;
   windows: WindowManager;
   tray: TrayIcon;
   userData: string;
@@ -60,47 +61,11 @@ export function openReleasePage(updates: UpdateChecker): void {
   if (url !== undefined && url.startsWith("https://github.com/")) void shell.openExternal(url);
 }
 
-/**
- * Resolve the plan badge label.
- *
- * `subscription` is the human-meaningful value (`pro`, `max`) and comes from the credentials file
- * when the profile endpoint omits it, because `/api/oauth/profile` frequently reports only
- * `rate_limit_tier`. `default_claude_ai` is an internal tier id, not something to show a user, so
- * it is only used as a last resort and prettified.
- */
-function planLabel(auth: AuthState, plan: PlanInfo): string {
-  if (auth.status === "signed-out") return "signed out";
-  if (auth.status === "insufficient-scope") return "no scope";
-
-  const subscription = plan.subscription?.trim();
-  if (subscription !== undefined && subscription !== "" && !subscription.startsWith("default_claude_ai")) {
-    return subscription.replace(/^claude_?/i, "");
-  }
-
-  const tier = plan.tier?.trim();
-  if (tier !== undefined && tier !== "") {
-    if (tier.startsWith("default_claude_ai")) return plan.hasClaudeMax === true ? "Max" : "Claude";
-    return tier.replace(/^claude_?/i, "").replace(/_/g, " ");
-  }
-
-  return "Claude";
-}
-
 export function buildState(deps: IpcDeps): WidgetState {
-  const auth = deps.poller.getAuth();
-  const plan = deps.store.get().lastProfile ?? {
-    tier: null,
-    subscription: null,
-    hasClaudeMax: null,
-    email: null,
-    organizationName: null,
-  };
   return {
-    snapshot: deps.poller.getSnapshot(),
+    providers: deps.hub.getProviders(),
+    activeProviderId: deps.hub.getActiveProviderId(),
     update: deps.updates.get(),
-    plan,
-    planLabel: planLabel(auth, plan),
-    auth,
     settings: deps.store.publicSettings(),
     appVersion: app.getVersion(),
   };
@@ -112,7 +77,7 @@ function statuslineInfo(deps: IpcDeps): StatuslineStatus {
 
 /** Registers every handler and returns the broadcaster the poller's events feed into. */
 export function registerIpc(deps: IpcDeps): () => void {
-  const { store, poller, windows, tray } = deps;
+  const { store, hub, windows, tray } = deps;
 
   const publish = (): void => {
     const state = buildState(deps);
@@ -122,7 +87,7 @@ export function registerIpc(deps: IpcDeps): () => void {
   ipcMain.handle(CHANNELS.getState, () => buildState(deps));
 
   ipcMain.handle(CHANNELS.refresh, async () => {
-    await poller.refreshNow();
+    await hub.refreshNow();
     publish();
     return buildState(deps);
   });
@@ -131,10 +96,17 @@ export function registerIpc(deps: IpcDeps): () => void {
     // Use the CLI only as a diagnostic; it can report "logged in" where the file is unusable,
     // which is exactly the ambiguity the user needs disambiguated.
     const cli = await claudeAuthStatus();
-    poller.reset();
-    poller.ingestStatusline();
+    hub.resetClaudeAuth();
+    hub.ingestStatusline();
     publish();
     return { state: buildState(deps), cliOutput: cli.output, cliAvailable: cli.ok };
+  });
+
+  ipcMain.handle(CHANNELS.setActiveProvider, (_event, id: ProviderId) => {
+    const allowed: readonly ProviderId[] = ["claude", "codex", "antigravity"];
+    if (typeof id === "string" && allowed.includes(id)) hub.setActiveProvider(id);
+    publish();
+    return buildState(deps);
   });
 
   ipcMain.handle(CHANNELS.dragStart, () => {
@@ -182,7 +154,7 @@ export function registerIpc(deps: IpcDeps): () => void {
   ipcMain.handle(CHANNELS.setRefreshInterval, (_event, minutes: number) => {
     if (typeof minutes === "number" && Number.isFinite(minutes)) {
       store.update({ refreshIntervalMinutes: Math.floor(minutes) });
-      poller.reschedule();
+      hub.reschedule();
       tray.sync();
     }
     publish();

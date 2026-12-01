@@ -12,10 +12,16 @@ import { join } from "node:path";
 
 const MAX_BYTES = 1024 * 1024;
 
-const TOKEN_PATTERN = /sk-ant-[A-Za-z0-9_-]+/g;
+const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> = [
+  { pattern: /sk-ant-[A-Za-z0-9_-]+/g, replacement: "sk-ant-***" },
+  { pattern: /\bsk-[A-Za-z0-9_-]{16,}\b/g, replacement: "sk-***" },
+  { pattern: /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, replacement: "eyJ***" },
+];
 
 export function redact(text: string): string {
-  return text.replace(TOKEN_PATTERN, "sk-ant-***");
+  let result = text;
+  for (const { pattern, replacement } of SECRET_PATTERNS) result = result.replace(pattern, replacement);
+  return result;
 }
 
 export type LogLevel = "info" | "warn" | "error";

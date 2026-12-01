@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-11-16
+
+### Added
+
+- Multi-provider quota: provider tabs in the bar and one section per provider in the panel for
+  Claude, Codex and Antigravity. The selected tab is remembered across restarts and each tab's colour
+  reflects that provider's worst window.
+- Codex quota from the local app-server (`codex app-server --stdio`), the newest session transcript,
+  or a read-only `wham/usage` request while the stored token is valid.
+- Antigravity quota from the running IDE language server over loopback, with Gemini, Claude/GPT and
+  Argon pools broken out in the panel and the worst values used for the bar.
+- Per-provider notifications and a tray tooltip listing every provider.
+- Log redaction now also masks generic `sk-` tokens and JWTs.
+
+### Security
+
+- Codex and Antigravity credentials are never refreshed, rewritten or logged. No token, JWT or CSRF
+  value crosses the IPC boundary.
+
 ## [1.1.1] - 2026-10-01
 
 ### Removed

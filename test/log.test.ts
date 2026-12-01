@@ -14,6 +14,14 @@ describe("diagnostic log", () => {
     assert.equal(redact("refresh sk-ant-ort01-abc_DEF-123 failed"), "refresh sk-ant-*** failed");
   });
 
+  it("masks generic sk- tokens and JWTs", () => {
+    assert.equal(redact("key sk-proj-abcdefghijklmnop1234 used"), "key sk-*** used");
+    assert.equal(
+      redact("bearer eyJhbGciOiJub25lIn0.eyJleHAiOjF9.signature sent"),
+      "bearer eyJ*** sent",
+    );
+  });
+
   it("appends redacted lines to logs/main.log", () => {
     const logger = new Logger(dir);
     logger.info("hello");

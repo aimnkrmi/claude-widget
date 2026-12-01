@@ -1,0 +1,15 @@
+{
+  "groups": [
+    {
+      "displayName": "Gemini Models",
+      "buckets": [
+        {
+          "bucketId": "gemini-weekly",
+          "displayName": "Weekly",
+          "remainingFraction": 0.62,
+          "resetTime": "2026-11-20T00:00:00.000Z"
+        }
+      ]
+    }
+  ]
+}

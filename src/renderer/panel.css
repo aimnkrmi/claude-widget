@@ -52,6 +52,79 @@ h1 {
   gap: 6px;
 }
 
+#providers {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.provider[data-health="disabled"] {
+  opacity: 0.85;
+}
+
+.provider-windows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.window {
+  padding: 7px 8px;
+  gap: 5px;
+  background: var(--bg);
+}
+
+.window dl {
+  grid-template-columns: 70px 1fr;
+}
+
+.pools {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pool {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 6px;
+  border: 1px solid var(--bg-border);
+  border-radius: 6px;
+  font-size: 10px;
+}
+
+.pool-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-dim);
+}
+
+.pool-values {
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.status-detail.warn {
+  color: var(--warn);
+}
+
+.status-detail.error {
+  color: var(--alert);
+}
+
+.hint {
+  color: var(--fg-dim);
+  line-height: 1.45;
+}
+
+.token-host {
+  padding: 0 2px;
+}
+
 .card-head {
   display: flex;
   align-items: baseline;
