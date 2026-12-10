@@ -164,8 +164,11 @@
       retryAt === null
         ? "The usage endpoint is rate limiting this login"
         : `Rate limited by the usage endpoint; next try at ${new Date(retryAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    // The bar is narrow: THROTTLED outranks the source pill, so the chip strip keeps its room.
     const showSource =
-      provider.snapshot.source !== "unknown" && (provider.snapshot.stale || provider.snapshot.source !== "oauth");
+      !provider.snapshot.throttled &&
+      provider.snapshot.source !== "unknown" &&
+      (provider.snapshot.stale || provider.snapshot.source !== "oauth");
     sourceBadge.hidden = !showSource;
     if (showSource) {
       sourceBadge.textContent = provider.snapshot.stale ? "stale" : shortSource(provider.sourceLabel);
