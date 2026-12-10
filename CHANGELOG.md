@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2026-12-10
+
+### Changed
+
+- When Anthropic rate-limits the usage endpoint, the widget now waits at least as long as the
+  server's `Retry-After` (capped at 6 hours) instead of retrying on its own schedule.
+- The panel and the bar's throttled badge show when the next attempt is due.
+
+### Fixed
+
+- A statusline registration made by a portable build now follows the running exe on each launch, so
+  Claude Code no longer keeps pointing at a temp folder that no longer exists. A statusLine you
+  replaced yourself is left alone.
+
 ## [1.2.0] - 2026-11-16
 
 ### Added
