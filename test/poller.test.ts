@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { parseRetryAfter } from "../src/main/oauth";
-import { nextDelayMs } from "../src/main/poller";
+import { isStatuslineFresh, nextDelayMs, pickReading, type SourceReading } from "../src/main/poller";
+import { EMPTY_USAGE } from "../src/main/normalize";
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -78,5 +79,31 @@ describe("Retry-After parsing", () => {
     const now = Date.parse("2026-12-10T04:00:00Z");
     assert.equal(parseRetryAfter("Thu, 10 Dec 2026 05:00:00 GMT", now), 3_600_000);
     assert.equal(parseRetryAfter("Thu, 10 Dec 2026 03:00:00 GMT", now), null);
+  });
+});
+
+describe("source precedence", () => {
+  const reading = (at: number): SourceReading => ({ usage: { ...EMPTY_USAGE }, at });
+
+  it("treats a statusline reading as fresh for 15 minutes", () => {
+    assert.equal(isStatuslineFresh(reading(NOW - 14 * MIN), NOW), true);
+    assert.equal(isStatuslineFresh(reading(NOW - 16 * MIN), NOW), false);
+    assert.equal(isStatuslineFresh(null, NOW), false);
+  });
+
+  it("prefers the newer reading and gives ties to the statusline", () => {
+    const old = reading(NOW - 10 * MIN);
+    const recent = reading(NOW - MIN);
+    assert.equal(pickReading(old, recent, false).source, "statusline");
+    assert.equal(pickReading(recent, old, false).source, "oauth");
+    assert.equal(pickReading(recent, reading(recent.at), false).source, "statusline");
+  });
+
+  it("falls back to whichever source exists, and reports a failing endpoint as cached", () => {
+    const r = reading(NOW);
+    assert.equal(pickReading(r, null, false).source, "oauth");
+    assert.equal(pickReading(r, null, true).source, "oauth-cached");
+    assert.equal(pickReading(null, r, true).source, "statusline");
+    assert.deepEqual(pickReading(null, null, false), { source: "unknown", reading: null });
   });
 });

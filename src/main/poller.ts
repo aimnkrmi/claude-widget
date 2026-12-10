@@ -30,6 +30,12 @@ const MIN_DELAY_MS = 60_000;
 /** The plan badge rarely changes; do not spend a profile request on every poll. */
 const PROFILE_REFRESH_MS = 60 * 60_000;
 
+/**
+ * A statusline reading younger than this is trusted and the usage endpoint is not called. Claude
+ * Code rewrites it on every render, so it is only this old when no session is active.
+ */
+const STATUSLINE_FRESH_MS = 15 * 60_000;
+
 /** Ceiling on a server-requested wait, so a bogus `Retry-After` cannot park the widget for days. */
 const MAX_RETRY_AFTER_MS = 6 * 3_600_000;
 
@@ -68,10 +74,32 @@ export function nextDelayMs(input: DelayInput): number {
   return Math.max(MIN_DELAY_MS, soonest);
 }
 
-interface SourceReading {
+export interface SourceReading {
   usage: NormalizedUsage;
   /** Epoch ms the reading was produced. */
   at: number;
+}
+
+/** True when the statusline reading is recent enough to stand in for a network poll. */
+export function isStatuslineFresh(reading: SourceReading | null, now: number): boolean {
+  return reading !== null && now - reading.at >= 0 && now - reading.at < STATUSLINE_FRESH_MS;
+}
+
+/**
+ * Choose what to display. The statusline is the primary source; the usage endpoint is the
+ * fallback. Whichever reading is newer wins, and a tie goes to the statusline. An endpoint reading
+ * that is displayed while its last poll failed is reported as cached.
+ */
+export function pickReading(
+  oauth: SourceReading | null,
+  statusline: SourceReading | null,
+  oauthFailing: boolean,
+): { source: UsageSource; reading: SourceReading | null } {
+  if (oauth !== null && (statusline === null || oauth.at > statusline.at)) {
+    return { source: oauthFailing ? "oauth-cached" : "oauth", reading: oauth };
+  }
+  if (statusline !== null) return { source: "statusline", reading: statusline };
+  return { source: "unknown", reading: null };
 }
 
 export interface PollerEvents {
@@ -275,16 +303,16 @@ export class Poller {
     this.timer.unref?.();
   }
 
-  private refresh(_reason: "scheduled" | "manual"): Promise<void> {
+  private refresh(reason: "scheduled" | "manual"): Promise<void> {
     if (this.inFlight !== null) return this.inFlight;
-    this.inFlight = this.poll().finally(() => {
+    this.inFlight = this.poll(reason === "manual").finally(() => {
       this.inFlight = null;
       this.schedule();
     });
     return this.inFlight;
   }
 
-  private async poll(): Promise<void> {
+  private async poll(forceNetwork: boolean): Promise<void> {
     const read = readCredentials(credentialCandidates());
 
     if (!read.ok || read.data === null) {
@@ -310,6 +338,15 @@ export class Poller {
         tokenHost: null,
       });
       this.fail("Stored token is missing the user:profile scope");
+      return;
+    }
+
+    // The statusline is the primary source: while Claude Code is feeding it, the usage endpoint
+    // (and the token rotation that precedes it) is left alone. A manual refresh always asks.
+    this.reloadStatusline();
+    if (!forceNetwork && isStatuslineFresh(this.statuslineReading, Date.now())) {
+      this.setAuth({ status: "ok", detail: null, credentialsPath: read.path, tokenHost: this.auth.tokenHost });
+      this.compose();
       return;
     }
 
@@ -419,16 +456,9 @@ export class Poller {
    */
   private compose(): void {
     const now = Date.now();
-    let source: UsageSource = "unknown";
-    let reading: SourceReading | null = null;
-
-    if (this.oauthReading !== null) {
-      source = this.lastError === null ? "oauth" : "oauth-cached";
-      reading = this.oauthReading;
-    } else if (this.statuslineReading !== null) {
-      source = "statusline";
-      reading = this.statuslineReading;
-    }
+    const { source, reading } = pickReading(this.oauthReading, this.statuslineReading, this.lastError !== null);
+    // A 429 or error from the endpoint is not news while fresh statusline data is on screen.
+    const showingStatusline = source === "statusline" && isStatuslineFresh(reading, now);
 
     const next: UsageSnapshot = {
       session: reading ? toWindow(reading.usage.session, "session") : null,
@@ -438,10 +468,10 @@ export class Poller {
       source,
       fetchedAt: this.oauthReading?.at ?? null,
       updatedAt: reading?.at ?? null,
-      throttled: this.throttled,
+      throttled: this.throttled && !showingStatusline,
       stale: reading === null ? true : now - reading.at > STALE_AFTER_MS,
-      lastError: this.lastError,
-      retryAt: this.throttled ? this.retryAt : null,
+      lastError: showingStatusline ? null : this.lastError,
+      retryAt: this.throttled && !showingStatusline ? this.retryAt : null,
     };
 
     const changed =
