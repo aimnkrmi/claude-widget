@@ -30,10 +30,15 @@ const MIN_DELAY_MS = 60_000;
 /** The plan badge rarely changes; do not spend a profile request on every poll. */
 const PROFILE_REFRESH_MS = 60 * 60_000;
 
+/** Ceiling on a server-requested wait, so a bogus `Retry-After` cannot park the widget for days. */
+const MAX_RETRY_AFTER_MS = 6 * 3_600_000;
+
 export interface DelayInput {
   now: number;
   throttled: boolean;
   backoffIndex: number;
+  /** `Retry-After` from the last 429, in ms. Only consulted while throttled. */
+  retryAfterMs?: number | null;
   intervalMinutes: number;
   /** `resetsAt` of every displayed window, epoch ms. */
   resets: ReadonlyArray<number | null>;
@@ -44,12 +49,16 @@ export interface DelayInput {
  *
  * Normally the configured interval, but pulled forward to just after the earliest upcoming window
  * reset so a rolled-over window does not keep showing its old percentage for a whole interval. That
- * adds at most one request per reset. Under 429 backoff the ladder always wins.
+ * adds at most one request per reset. Under 429 backoff the ladder wins over resets, and a longer
+ * server-requested `Retry-After` wins over the ladder (capped at `MAX_RETRY_AFTER_MS`).
  */
 export function nextDelayMs(input: DelayInput): number {
   if (input.throttled) {
     const minutes = BACKOFF_MINUTES[Math.min(input.backoffIndex, BACKOFF_MINUTES.length - 1)] ?? 30;
-    return minutes * 60_000;
+    const ladder = minutes * 60_000;
+    const requested = input.retryAfterMs ?? 0;
+    // One extra second so the poll lands just after the hold, not on its boundary.
+    return Math.max(ladder, Math.min(requested > 0 ? requested + 1_000 : 0, MAX_RETRY_AFTER_MS));
   }
   const interval = Math.max(MIN_REFRESH_MINUTES, input.intervalMinutes) * 60_000;
   const upcoming = input.resets
@@ -83,6 +92,7 @@ function emptySnapshot(): UsageSnapshot {
     throttled: false,
     stale: true,
     lastError: null,
+    retryAt: null,
   };
 }
 
@@ -134,6 +144,9 @@ export class Poller {
 
   private throttled = false;
   private backoffIndex = 0;
+  /** Epoch ms when the next poll is due after a 429; `null` when not throttled. */
+  private retryAt: number | null = null;
+  private retryAfterMs: number | null = null;
   private lastError: string | null = null;
 
   private oauthReading: SourceReading | null = null;
@@ -200,6 +213,8 @@ export class Poller {
   /** Clear cached OAuth data and the backoff ladder; used by "re-check sign-in". */
   reset(): void {
     this.backoffIndex = 0;
+    this.retryAfterMs = null;
+    this.retryAt = null;
     this.throttled = false;
     this.halted = false;
     this.oauthReading = null;
@@ -246,9 +261,14 @@ export class Poller {
       now: Date.now(),
       throttled: this.throttled,
       backoffIndex: this.backoffIndex,
+      retryAfterMs: this.retryAfterMs,
       intervalMinutes: this.store.get().refreshIntervalMinutes,
       resets: [this.snapshot.session?.resetsAt ?? null, this.snapshot.weekly?.resetsAt ?? null],
     });
+    if (this.throttled) {
+      this.retryAt = Date.now() + delay;
+      this.compose();
+    }
     this.timer = setTimeout(() => {
       void this.refresh("scheduled");
     }, delay);
@@ -310,6 +330,8 @@ export class Poller {
       this.oauthReading = { usage, at: now };
       this.throttled = false;
       this.backoffIndex = 0;
+      this.retryAfterMs = null;
+      this.retryAt = null;
       this.lastError = null;
       this.compose();
       if (now - this.lastProfileAt >= PROFILE_REFRESH_MS) {
@@ -362,6 +384,7 @@ export class Poller {
     if (kind === "throttled") {
       this.throttled = true;
       this.backoffIndex = Math.min(this.backoffIndex + 1, BACKOFF_MINUTES.length - 1);
+      this.retryAfterMs = error instanceof OAuthError ? error.retryAfterMs : null;
     } else if (kind === "forbidden") {
       // Stop polling entirely until relaunch; retrying cannot change the answer.
       this.halted = true;
@@ -418,10 +441,12 @@ export class Poller {
       throttled: this.throttled,
       stale: reading === null ? true : now - reading.at > STALE_AFTER_MS,
       lastError: this.lastError,
+      retryAt: this.throttled ? this.retryAt : null,
     };
 
     const changed =
       next.source !== this.snapshot.source ||
+      next.retryAt !== this.snapshot.retryAt ||
       next.stale !== this.snapshot.stale ||
       next.throttled !== this.snapshot.throttled ||
       next.lastError !== this.snapshot.lastError ||

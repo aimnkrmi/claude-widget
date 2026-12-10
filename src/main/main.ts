@@ -5,10 +5,15 @@ import { openReleasePage, registerIpc } from "./ipc";
 import { Logger, installCrashHandlers } from "./log";
 import { Notifier } from "./notify";
 import { detectClaudeCodeVersion } from "./oauth";
-import { applyLoginItem, userDataDir } from "./paths";
+import { applyLoginItem, claudeSettingsPath, selfLaunchArgs, userDataDir } from "./paths";
 import { ProviderHub } from "./providers/hub";
 import { Store } from "./store";
-import { captureStatusline, isStatuslineInvocation } from "./statusline";
+import {
+  buildStatuslineCommand,
+  captureStatusline,
+  isStatuslineInvocation,
+  refreshRegisteredStatusline,
+} from "./statusline";
 import { TrayIcon } from "./tray";
 import { UpdateChecker } from "./update";
 import { WindowManager } from "./window";
@@ -66,6 +71,17 @@ async function runWidgetMode(): Promise<void> {
   app.setAppUserModelId(APP_USER_MODEL_ID);
 
   const store = new Store(userData);
+
+  // A portable build runs from a new temp folder each launch; keep our statusLine pointing at it.
+  const statuslineRefresh = refreshRegisteredStatusline(
+    claudeSettingsPath(),
+    buildStatuslineCommand(process.execPath, selfLaunchArgs()),
+    store,
+  );
+  if (statuslineRefresh !== "unchanged" && statuslineRefresh !== "skipped") {
+    logger.info(`statusline registration ${statuslineRefresh}`);
+  }
+
   const windows = new WindowManager(store);
   windows.onRendererGone((label, reason) => logger.error(`${label} renderer gone: ${reason}`));
 

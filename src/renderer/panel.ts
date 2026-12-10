@@ -220,7 +220,13 @@
     if (disabled) return;
 
     refs.account.textContent = provider.account ?? "unknown";
-    const flags = [provider.snapshot.stale ? "stale" : null, provider.snapshot.throttled ? "throttled" : null].filter(Boolean);
+    const retryAt = provider.snapshot.retryAt ?? null;
+    const throttleFlag = provider.snapshot.throttled
+      ? retryAt === null
+        ? "throttled"
+        : `throttled, retrying at ${new Date(retryAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+      : null;
+    const flags = [provider.snapshot.stale ? "stale" : null, throttleFlag].filter(Boolean);
     refs.source.textContent = flags.length === 0 ? provider.sourceLabel : `${provider.sourceLabel} - ${flags.join(", ")}`;
     refs.updated.textContent = fmt.age(provider.snapshot.updatedAt, now, "long");
 

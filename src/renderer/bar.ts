@@ -155,6 +155,11 @@
     ageLabel.title = provider.snapshot.lastError ?? "";
 
     throttleBadge.hidden = !provider.snapshot.throttled;
+    const retryAt = provider.snapshot.retryAt ?? null;
+    throttleBadge.title =
+      retryAt === null
+        ? "The usage endpoint is rate limiting this login"
+        : `Rate limited by the usage endpoint; next try at ${new Date(retryAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
     const showSource =
       provider.snapshot.source !== "unknown" && (provider.snapshot.stale || provider.snapshot.source !== "oauth");
     sourceBadge.hidden = !showSource;

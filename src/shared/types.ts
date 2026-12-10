@@ -58,6 +58,8 @@ export interface UsageSnapshot {
   updatedAt: number | null;
   /** The endpoint answered 429; `snapshot` is the last good data. */
   throttled: boolean;
+  /** Epoch ms of the next scheduled poll while throttled. Absent or `null` otherwise. */
+  retryAt?: number | null;
   /** Data is older than the freshness threshold. */
   stale: boolean;
   lastError: string | null;

@@ -49,10 +49,30 @@ export class OAuthError extends Error {
     readonly kind: OAuthErrorKind,
     message: string,
     readonly status: number | null = null,
+    /** Server-requested wait before the next call, from `Retry-After`; `null` when absent or unusable. */
+    readonly retryAfterMs: number | null = null,
   ) {
     super(message);
     this.name = "OAuthError";
   }
+}
+
+/**
+ * Parse a `Retry-After` header: delta-seconds or an HTTP date. Returns milliseconds, or `null` for a
+ * missing, malformed or zero value (a literal `0` is reported by this endpoint and means nothing).
+ */
+export function parseRetryAfter(header: string | null, now: number = Date.now()): number | null {
+  if (header === null) return null;
+  const text = header.trim();
+  if (text === "") return null;
+  if (/^\d+$/.test(text)) {
+    const seconds = Number(text);
+    return seconds > 0 ? seconds * 1000 : null;
+  }
+  const at = Date.parse(text);
+  if (Number.isNaN(at)) return null;
+  const delta = at - now;
+  return delta > 0 ? delta : null;
 }
 
 let cachedUserAgent: string | null = null;
@@ -253,8 +273,9 @@ export async function fetchUsage(accessToken: string, url: string = USAGE_URL): 
 
   if (response.status === 429) {
     const retryAfter = response.headers.get("retry-after");
-    const hint = retryAfter !== null && /^\d+$/.test(retryAfter) ? ` (retry after ${retryAfter}s)` : "";
-    throw new OAuthError("throttled", `usage endpoint rate limited${hint}`, 429);
+    const retryAfterMs = parseRetryAfter(retryAfter);
+    const hint = retryAfterMs !== null ? ` (retry after ${Math.round(retryAfterMs / 1000)}s)` : "";
+    throw new OAuthError("throttled", `usage endpoint rate limited${hint}`, 429, retryAfterMs);
   }
 
   const payload = await readJson(response).catch((error: unknown) => {

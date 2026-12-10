@@ -198,6 +198,45 @@ export function registerStatusline(path: string, command: string, store: Store):
   return { ok: true, previous: priorRaw };
 }
 
+export type RefreshOutcome = "unchanged" | "updated" | "skipped" | "failed";
+
+/**
+ * Keep a registration we made pointing at the exe that is running now.
+ *
+ * A portable build unpacks to a fresh temp folder on every launch, so the path recorded at
+ * registration time stops existing, and Claude Code then silently runs a command that is gone.
+ * This runs at startup and rewrites ONLY the command, and ONLY when `settings.json` still holds
+ * exactly the command we installed. If the user (or another tool) replaced it, it is left alone.
+ * `priorValue` is deliberately untouched so Unregister still restores the original.
+ */
+export function refreshRegisteredStatusline(path: string, command: string, store: Store): RefreshOutcome {
+  const { registered, installedCommand } = store.get().statusline;
+  if (!registered || installedCommand === null) return "skipped";
+  if (installedCommand === command) return "unchanged";
+
+  const existing = readSettings(path);
+  if (!existing.ok) return "skipped";
+  const current = existing.data["statusLine"];
+  if (!isRecord(current) || current["command"] !== installedCommand) return "skipped";
+
+  const tmp = `${path}.cuw.tmp`;
+  try {
+    const next = { ...existing.data, statusLine: { ...current, command } };
+    writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+    renameSync(tmp, path);
+  } catch {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      /* best effort */
+    }
+    return "failed";
+  }
+
+  store.setStatusline({ installedCommand: command });
+  return "updated";
+}
+
 export type UnregisterOutcome = { ok: true; restored: boolean } | { ok: false; reason: "not-restorable" | "write-failed"; message: string };
 
 /**

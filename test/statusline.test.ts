@@ -10,6 +10,7 @@ import {
   isStatuslineInvocation,
   parseAndStoreStatusline,
   readExistingStatusline,
+  refreshRegisteredStatusline,
   registerStatusline,
   unregisterStatusline,
 } from "../src/main/statusline";
@@ -211,5 +212,51 @@ describe("settings.json registration", () => {
 
     assert.equal(registerStatusline(settings, "C:/widget.exe statusline", store).ok, true);
     assert.deepEqual(readJson(settings)["statusLine"], { type: "command", command: "C:/widget.exe statusline" });
+  });
+});
+
+describe("refreshRegisteredStatusline", () => {
+  it("re-points our command at the new exe and keeps the restore data", () => {
+    const dir = tempDir();
+    const settings = join(dir, "settings.json");
+    const prior = { type: "command", command: "C:/other/thing.ps1" };
+    writeFileSync(settings, JSON.stringify({ statusLine: prior, theme: "dark" }), "utf8");
+    const store = makeStore(dir);
+    registerStatusline(settings, "C:/Temp/aaa/widget.exe statusline", store);
+
+    assert.equal(refreshRegisteredStatusline(settings, "C:/Temp/bbb/widget.exe statusline", store), "updated");
+    assert.deepEqual(readJson(settings)["statusLine"], { type: "command", command: "C:/Temp/bbb/widget.exe statusline" });
+    assert.equal(readJson(settings)["theme"], "dark");
+    assert.equal(store.get().statusline.installedCommand, "C:/Temp/bbb/widget.exe statusline");
+
+    assert.equal(unregisterStatusline(settings, store).ok, true);
+    assert.deepEqual(readJson(settings)["statusLine"], prior);
+  });
+
+  it("does nothing when the command already matches", () => {
+    const dir = tempDir();
+    const settings = join(dir, "settings.json");
+    const store = makeStore(dir);
+    registerStatusline(settings, "C:/widget.exe statusline", store);
+    assert.equal(refreshRegisteredStatusline(settings, "C:/widget.exe statusline", store), "unchanged");
+  });
+
+  it("leaves settings.json alone when the user has since replaced our statusLine", () => {
+    const dir = tempDir();
+    const settings = join(dir, "settings.json");
+    const store = makeStore(dir);
+    registerStatusline(settings, "C:/Temp/aaa/widget.exe statusline", store);
+    writeFileSync(settings, JSON.stringify({ statusLine: { type: "command", command: "C:/mine.sh" } }), "utf8");
+
+    assert.equal(refreshRegisteredStatusline(settings, "C:/Temp/bbb/widget.exe statusline", store), "skipped");
+    assert.deepEqual(readJson(settings)["statusLine"], { type: "command", command: "C:/mine.sh" });
+  });
+
+  it("skips when the widget never registered", () => {
+    const dir = tempDir();
+    const settings = join(dir, "settings.json");
+    writeFileSync(settings, JSON.stringify({ theme: "dark" }), "utf8");
+    assert.equal(refreshRegisteredStatusline(settings, "C:/widget.exe statusline", makeStore(dir)), "skipped");
+    assert.deepEqual(readJson(settings), { theme: "dark" });
   });
 });
