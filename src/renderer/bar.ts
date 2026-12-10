@@ -130,7 +130,8 @@
       if (provider.health === "disabled") continue;
       const tab = document.createElement("button");
       tab.className = `ptab level-${tabLevel(provider, now)}${provider.id === state.activeProviderId ? " active" : ""}`;
-      tab.textContent = provider.label;
+      // The bar is narrow: Antigravity is abbreviated on the chip; the tooltip and panel keep the full name.
+      tab.textContent = provider.id === "antigravity" ? "AGY" : provider.label;
       tab.dataset["provider"] = provider.id;
       tab.title =
         provider.statusDetail ?? `${provider.label} ${provider.planLabel}`;
