@@ -1,7 +1,7 @@
 {
   "name": "claude-usage-widget",
   "productName": "Claude Usage Widget",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Unofficial always-on-top Windows widget showing Claude, Codex and Antigravity subscription quota: 5-hour and weekly windows with live reset countdowns.",
   "keywords": [
     "claude",

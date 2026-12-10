@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.2] - 2026-12-10
+
+### Changed
+
+- The Claude Code statusline is now the primary Claude source. While it is fresh (under 15 minutes
+  old) the widget does not call the usage endpoint at all, which avoids the endpoint's rate limit.
+  The endpoint is used when the statusline is stale or missing, and by Refresh now. A 429 is no
+  longer shown while fresh statusline data is on screen.
+
 ## [1.2.1] - 2026-12-10
 
 ### Changed
