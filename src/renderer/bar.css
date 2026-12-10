@@ -67,12 +67,19 @@
   display: flex;
   align-items: center;
   gap: 3px;
+  flex: 1 1 0;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.provider-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .ptab {
   padding: 1px 6px;
-  min-width: 0;
+  flex: 0 0 auto;
   border: 1px solid color-mix(in srgb, var(--level) 45%, var(--bg-border));
   border-radius: 999px;
   background: transparent;
@@ -104,7 +111,12 @@
   min-width: 0;
 }
 
+#throttle {
+  flex: 0 0 auto;
+}
+
 #source {
+  flex: 0 0 auto;
   max-width: 70px;
   overflow: hidden;
   text-overflow: ellipsis;

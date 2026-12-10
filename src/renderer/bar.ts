@@ -124,6 +124,7 @@
   }
 
   function renderTabs(state: WidgetState, now: number): void {
+    const scrollLeft = providerTabs.scrollLeft;
     providerTabs.textContent = "";
     for (const provider of state.providers) {
       if (provider.health === "disabled") continue;
@@ -141,6 +142,9 @@
       });
       providerTabs.appendChild(tab);
     }
+    // Tabs are rebuilt on every render: keep the strip's scroll position, and keep the active chip visible.
+    providerTabs.scrollLeft = scrollLeft;
+    providerTabs.querySelector<HTMLElement>(".ptab.active")?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }
 
   function render(state: WidgetState): void {
